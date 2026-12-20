@@ -22,6 +22,44 @@ function speak(text) {
   window.speechSynthesis.speak(u);
 }
 
+
+// 🎤 Dictation button: speak into any text box. Uses the browser's speech recognition (en-IN).
+function Mic({ value, onChange }) {
+  const [on, setOn] = useState(false);
+  const [msg, setMsg] = useState('');
+  const rec = useRef(null);
+  const base = useRef('');
+  const hint = 'Tip: you can also tap the 🎤 key on your iPhone keyboard to dictate.';
+  function toggle() {
+    if (on) { rec.current?.stop(); return; }
+    const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!SR) { setMsg(`Voice typing isn't available in this browser. ${hint}`); return; }
+    const r = new SR();
+    r.lang = 'en-IN';
+    r.interimResults = true;
+    r.continuous = true;
+    base.current = value ? value.trim() + ' ' : '';
+    r.onresult = (e) => {
+      let t = '';
+      for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+      onChange(base.current + t);
+    };
+    r.onerror = (e) => {
+      setOn(false);
+      setMsg(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? `Microphone or speech is blocked for this app. ${hint}` : `Voice didn't work here. ${hint}`);
+    };
+    r.onend = () => setOn(false);
+    rec.current = r;
+    try { r.start(); setOn(true); setMsg(''); } catch { setMsg(hint); }
+  }
+  return (
+    <>
+      <button type="button" className={`btn ${on ? 'bad' : 'ghost'}`} style={{ flex: 'none', marginTop: 8, padding: '10px 14px' }} onClick={toggle}>{on ? '⏹ Stop' : '🎤 Speak'}</button>
+      {msg && <div className="muted" style={{ flexBasis: '100%', marginTop: 6 }}>{msg}</div>}
+    </>
+  );
+}
+
 export default function App() {
   const [key, setKey] = useState(null);
   const [keyInput, setKeyInput] = useState('');
@@ -225,6 +263,7 @@ function PlanTab({ state, day, blocks, current, api, load, saveDay, savePart, to
       <div className="card">
         <h3>{blocks.length ? 'Re-plan the rest of today' : 'Plan my day'}</h3>
         <textarea value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Brain-dump anything for today: meetings, how you feel, what's urgent. Or leave empty." />
+        <Mic value={extra} onChange={setExtra} />
         <button className="btn primary big" style={{ marginTop: 10 }} disabled={busy} onClick={plan}>{busy ? 'Planning with Gemini…' : blocks.length ? 'Re-plan from now' : 'Plan my day'}</button>
         {!state.profile.goals && <p className="muted" style={{ marginTop: 8 }}>Tip: fill in your mission and goals in Setup first. The plan gets much sharper.</p>}
       </div>
@@ -247,7 +286,7 @@ function PlanTab({ state, day, blocks, current, api, load, saveDay, savePart, to
 
       <div className="card">
         <h3>Task list ({open.length})</h3>
-        <div className="row"><input value={task} onChange={(e) => setTask(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addTask()} placeholder="Add a task…" style={{ flex: 1 }} /><button className="btn primary" style={{ flex: 'none' }} onClick={addTask}>Add</button></div>
+        <div className="row"><input value={task} onChange={(e) => setTask(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addTask()} placeholder="Add a task…" style={{ flex: 1 }} /><button className="btn primary" style={{ flex: 'none' }} onClick={addTask}>Add</button><Mic value={task} onChange={setTask} /></div>
         <div style={{ marginTop: 8 }}>
           {open.map((t) => <Check key={t.id} item={t} onToggle={() => savePart({ inbox: state.inbox.map((x) => (x.id === t.id ? { ...x, done: true } : x)) })} onDelete={() => savePart({ inbox: state.inbox.filter((x) => x.id !== t.id) })} />)}
           {!open.length && <p className="muted">Empty. Add tasks here or say "Hey Siri, Add Task".</p>}
@@ -293,13 +332,14 @@ function CoachTab({ state, api, load, setErr }) {
           <div ref={endRef} />
         </div>
         <div className="row" style={{ margin: '10px 0' }}>{quick.map((q) => <button key={q} className="pill" onClick={() => send(q)}>{q}</button>)}</div>
-        <div className="row"><input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Message your coach…" style={{ flex: 1 }} /><button className="btn primary" style={{ flex: 'none' }} disabled={busy} onClick={() => send()}>Send</button></div>
+        <div className="row"><input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Message your coach…" style={{ flex: 1 }} /><button className="btn primary" style={{ flex: 'none' }} disabled={busy} onClick={() => send()}>Send</button><Mic value={msg} onChange={setMsg} /></div>
       </div>
 
       <div className="card">
         <h3>Evening review (2 min)</h3>
         <label>What did you get done? Any win counts.</label>
         <textarea value={wins} onChange={(e) => setWins(e.target.value)} placeholder="e.g. Filmed reel draft, gym, said hi to the café guy" />
+        <Mic value={wins} onChange={setWins} />
         <label>How was today? {score}/5</label>
         <input type="range" min="1" max="5" value={score} onChange={(e) => setScore(+e.target.value)} style={{ padding: 0 }} />
         <button className="btn primary big" style={{ marginTop: 12 }} disabled={busy} onClick={doReview}>Review my day</button>
