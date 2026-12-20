@@ -1,45 +1,58 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, planDay, remindersFor, toMin } from '@/lib/coach';
+import { now, planDay, remindersFor, toMin, addDays, materialize, isQuiet } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-// GET: morning Shortcut. Plans the day if not planned, returns what to say + reminders to create.
+// Tasks you added yourself, fixed-routine tasks, finished tasks and (today) past tasks are kept when the AI plans.
+function keepers(day, isToday, mins) {
+  return (day?.blocks || []).filter((b) => b.done || b.source === 'manual' || b.source === 'routine' || (isToday && toMin(b.end) <= mins));
+}
+
+async function build(state, date, extra) {
+  const n = now();
+  const isToday = date === n.date;
+  materialize(state, date);
+  const prev = state.days[date];
+  const keep = keepers(prev, isToday, n.mins);
+  const day = await planDay(state, extra, { keep, date });
+  const keepIds = new Set(keep.map((b) => b.id));
+  const fresh = day.blocks.filter((b) => (!isToday || toMin(b.start) >= n.mins - 5) && !keep.some((k) => toMin(b.start) < toMin(k.end) && toMin(k.start) < toMin(b.end)));
+  day.blocks = [...keep, ...fresh.filter((b) => !keepIds.has(b.id))].sort((a, b) => toMin(a.start) - toMin(b.start));
+  if (prev) {
+    day.distractions = prev.distractions || 0;
+    day.skipRoutines = prev.skipRoutines || [];
+    if (prev.courage?.length) day.courage = prev.courage;
+  }
+  state.days[date] = day;
+  await saveState(state);
+  return day;
+}
+
+// GET: morning Shortcut. Plans today if the AI hasn't yet, then returns what to say (nothing when silent).
 export async function GET(req) {
   if (!authed(req)) return deny();
   const state = await loadState();
   const n = now();
   let day = state.days[n.date];
-  if (!day?.blocks?.length) {
-    try {
-      day = await planDay(state);
-      state.days[n.date] = day;
-      await saveState(state);
-    } catch (e) {
-      return Response.json({ say: `Good morning ${state.profile.name}. I couldn't reach Gemini to plan today. Open Coach and tap Plan my day.`, quiet: state.settings.quiet ? 'yes' : 'no', reminders: [], error: String(e) });
+  if (!day?.planned) {
+    try { day = await build(state, n.date, ''); }
+    catch (e) {
+      return Response.json({ say: isQuiet(state) ? '' : `Good morning ${state.profile.name}. I couldn't reach Gemini to plan today. Open Coach and tap Plan.`, reminders: [], error: String(e) });
     }
   }
-  return Response.json({ say: day.briefing, quiet: state.settings.quiet ? 'yes' : 'no', reminders: remindersFor(day), bigThree: day.bigThree.map((b) => b.text) });
+  return Response.json({ say: isQuiet(state) ? '' : day.briefing, quiet: isQuiet(state) ? 'yes' : 'no', reminders: remindersFor(day) });
 }
 
-// POST: from the app. { extra?: string } -> fresh plan for today.
+// POST from the app: { extra?, which?: 'today' | 'tomorrow' }
 export async function POST(req) {
   if (!authed(req)) return deny();
-  const { extra } = await body(req);
+  const { extra, which } = await body(req);
   const state = await loadState();
+  const n = now();
+  const date = which === 'tomorrow' ? addDays(n.date, 1) : n.date;
   try {
-    const n = now();
-    const prev = state.days[n.date];
-    // Re-plan keeps what is already done or already over, and only replans the rest of today.
-    const keep = (prev?.blocks || []).filter((b) => b.done || toMin(b.end) <= n.mins);
-    const day = await planDay(state, extra, { keep });
-    day.blocks = [...keep, ...day.blocks.filter((b) => toMin(b.start) >= n.mins - 5)].sort((a, b) => toMin(a.start) - toMin(b.start));
-    if (prev) {
-      day.distractions = prev.distractions || 0;
-      if (prev.courage?.length) day.courage = prev.courage;
-    }
-    state.days[day.date] = day;
-    await saveState(state);
+    const day = await build(state, date, extra);
     return Response.json({ ok: true, day });
   } catch (e) {
     return Response.json({ error: String(e.message || e) }, { status: 502 });

@@ -1,16 +1,19 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, locate, COURAGE_LADDER } from '@/lib/coach';
+import { now, locate, COURAGE_LADDER, addDays, materialize } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req) {
   if (!authed(req)) return deny();
   const state = await loadState();
   const n = now();
-  return Response.json({ state, now: n, ladderSize: COURAGE_LADDER.length, ladder: COURAGE_LADDER, ...locate(state.days[n.date], n.mins) });
+  const tomorrow = addDays(n.date, 1);
+  const changed = [materialize(state, n.date), materialize(state, tomorrow)].some(Boolean);
+  if (changed) await saveState(state);
+  return Response.json({ state, now: n, tomorrow, ladderSize: COURAGE_LADDER.length, ladder: COURAGE_LADDER, ...locate(state.days[n.date], n.mins) });
 }
 
-// Merge a partial update: { profile?, settings?, inbox?, courageLevel?, day? }
+// Merge a partial update: { profile?, settings?, inbox?, routines?, courageLevel?, day?, days?: [] }
 export async function PUT(req) {
   if (!authed(req)) return deny();
   const patch = await body(req);
@@ -18,8 +21,11 @@ export async function PUT(req) {
   if (patch.profile) state.profile = { ...state.profile, ...patch.profile };
   if (patch.settings) state.settings = { ...state.settings, ...patch.settings };
   if (Array.isArray(patch.inbox)) state.inbox = patch.inbox;
+  if (Array.isArray(patch.routines)) state.routines = patch.routines;
   if (typeof patch.courageLevel === 'number') state.courageLevel = Math.min(10, Math.max(1, patch.courageLevel));
-  if (patch.day?.date) state.days[patch.day.date] = { ...(state.days[patch.day.date] || {}), ...patch.day };
+  for (const d of [patch.day, ...(patch.days || [])]) {
+    if (d?.date) state.days[d.date] = { ...(state.days[d.date] || {}), ...d };
+  }
   await saveState(state);
-  return Response.json({ ok: true, state });
+  return Response.json({ ok: true });
 }

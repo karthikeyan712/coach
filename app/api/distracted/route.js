@@ -1,6 +1,6 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, rescue } from '@/lib/coach';
+import { now, rescue, isQuiet } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
 // "Hey Siri, I'm distracted": pulls you out of the loop.
@@ -13,7 +13,7 @@ async function handle(req) {
     state.days[n.date].distractions = (state.days[n.date].distractions || 0) + 1;
     await saveState(state);
   }
-  return Response.json({ say, quiet: state.settings.quiet ? 'yes' : 'no' });
+  return Response.json({ say, quiet: isQuiet(state) ? 'yes' : 'no' });
 }
 export const GET = handle;
 export const POST = handle;

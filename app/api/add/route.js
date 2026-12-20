@@ -1,6 +1,6 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { uid } from '@/lib/coach';
+import { uid, isQuiet } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
 // "Hey Siri, Add Task": POST {text} or GET ?text=
@@ -12,7 +12,7 @@ async function handle(req) {
   const state = await loadState();
   state.inbox.push({ id: uid(), text, done: false, created: Date.now() });
   await saveState(state);
-  return Response.json({ say: `Added: ${text}. I'll fit it into your plan.`, quiet: state.settings.quiet ? 'yes' : 'no' });
+  return Response.json({ say: `Added: ${text}. I'll fit it into your plan.`, quiet: isQuiet(state) ? 'yes' : 'no' });
 }
 export const GET = handle;
 export const POST = handle;
