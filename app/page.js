@@ -671,7 +671,6 @@ function CoachTab({ state, api, load, setErr, goTomorrow }) {
     catch (e) { setErr(e.message); }
     setBusy(false);
   }
-  const quick = ["I don't feel like doing anything", "I'm scared to film the reel", 'What should I do right now?', 'Help me talk to someone today'];
   return (
     <>
       <div className="top"><div><h1>Coach</h1><div className="sub">Your coach and co-founder. Talk to it when you're stuck, scared or lazy.</div></div></div>
@@ -682,11 +681,20 @@ function CoachTab({ state, api, load, setErr, goTomorrow }) {
           {busy && <div className="msg coach"><span className="spin">◐</span></div>}
           <div ref={endRef} />
         </div>
-        <div className="row" style={{ margin: '10px 0' }}>{quick.map((q) => <button key={q} className="pill" onClick={() => send(q)}>{q}</button>)}</div>
+        <div style={{ height: 10 }} />
         <div className="row nowrap">
           <input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Message your coach…" />
           <Mic value={msg} onChange={setMsg} />
           <button className="btn primary" style={{ flex: 'none' }} disabled={busy} onClick={() => send()}>Send</button>
+        </div>
+      </div>
+
+      <div className="card">
+        <h3>Prefer to talk it out in ChatGPT?</h3>
+        <p className="muted" style={{ marginTop: 0 }}>Opens a new ChatGPT voice chat on your phone. One-time setup: in Shortcuts, make a shortcut named <b>ChatGPT Voice</b> with the ChatGPT action "Voice Mode" (older iOS: "Start voice conversation").</p>
+        <div className="row">
+          <a className="btn primary" style={{ textDecoration: 'none', textAlign: 'center' }} href="shortcuts://run-shortcut?name=ChatGPT%20Voice">🎙 Open ChatGPT voice</a>
+          <a className="btn ghost" style={{ textDecoration: 'none', textAlign: 'center' }} href="https://chatgpt.com/" target="_blank" rel="noreferrer">Open ChatGPT</a>
         </div>
       </div>
 
