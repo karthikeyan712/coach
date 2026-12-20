@@ -1,19 +1,23 @@
-import { authed, deny } from '@/lib/auth';
+import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, rescue, isQuiet } from '@/lib/coach';
+import { now, rescueLine, pickTask, isQuiet, materialize, RESCUE } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
-// "Hey Siri, I'm distracted": pulls you out of the loop.
+// "I'm distracted": logs the slip (kind + time) and answers with a fixed reset. No AI, so nothing private leaves the database.
 async function handle(req) {
   if (!authed(req)) return deny();
+  const b = await body(req);
+  const q = new URL(req.url).searchParams.get('kind');
+  const kind = RESCUE[b.kind || q] ? (b.kind || q) : 'other';
   const state = await loadState();
   const n = now();
-  const say = await rescue(state);
-  if (state.days[n.date]) {
-    state.days[n.date].distractions = (state.days[n.date].distractions || 0) + 1;
-    await saveState(state);
-  }
-  return Response.json({ say, quiet: isQuiet(state) ? 'yes' : 'no' });
+  materialize(state, n.date);
+  const day = state.days[n.date];
+  day.distractions = (day.distractions || 0) + 1;
+  day.slips = [...(day.slips || []), { kind, hm: n.hm }].slice(-30);
+  const task = pickTask(state, n.date, n.mins);
+  await saveState(state);
+  return Response.json({ say: rescueLine(state, kind, task?.title), task, quiet: isQuiet(state) ? 'yes' : 'no' });
 }
 export const GET = handle;
 export const POST = handle;

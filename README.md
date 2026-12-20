@@ -88,3 +88,11 @@ Not part of the app, but they help a lot when you work alone at home:
 - `lib/store.js`: Supabase storage (local file when running `npm run dev`)
 - `supabase.sql`: the one table to create
 - `app/api/*`: endpoints used by the app and by Shortcuts
+
+## v2: built to make you start (Dec 2026)
+- **Start** on Now (or the new `/api/start?k=…` Shortcut, e.g. "Hey Siri, Start"): picks ONE task and starts 10 minutes. No AI.
+- Tasks you push 3 times get confronted: 10 min now / make smaller / drop it.
+- Planning brake: AI plans a day once; re-planning needs a reason and stops after 3. New ideas go to Plan → Ideas.
+- "I'm distracted" asks what's pulling you and gives a fixed reset (no AI). Shortcut: `/api/distracted?k=…&kind=scroll` (kinds: scroll, tv, urge, think, tired, avoid).
+- Low-energy day: 3 things only. Courage counts tries (5 tries = next level).
+- Privacy: only active project names, task names, wake/sleep, chat messages and review wins go to Gemini. Name, mission, goals, notes, ideas and the distraction log never do.
