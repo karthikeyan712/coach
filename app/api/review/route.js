@@ -11,6 +11,9 @@ export async function POST(req) {
   const n = now();
   const day = state.days[n.date] || { date: n.date, blocks: [] };
   const say = await review(state, input);
+  for (const b of day.blocks || []) {
+    if (b.important && !b.done && !state.inbox.some((t) => t.text === b.title && !t.done)) state.inbox.push({ id: uid(), text: b.title, important: true, done: false, created: Date.now() });
+  }
   for (const b of day.bigThree || []) {
     if (!b.done && !state.inbox.some((t) => t.text === b.text && !t.done)) state.inbox.push({ id: uid(), text: b.text, done: false, created: Date.now() });
   }

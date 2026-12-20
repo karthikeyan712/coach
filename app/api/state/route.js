@@ -7,7 +7,7 @@ export async function GET(req) {
   if (!authed(req)) return deny();
   const state = await loadState();
   const n = now();
-  return Response.json({ state, now: n, ladderSize: COURAGE_LADDER.length, ...locate(state.days[n.date], n.mins) });
+  return Response.json({ state, now: n, ladderSize: COURAGE_LADDER.length, ladder: COURAGE_LADDER, ...locate(state.days[n.date], n.mins) });
 }
 
 // Merge a partial update: { profile?, settings?, inbox?, courageLevel?, day? }

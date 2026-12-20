@@ -1,6 +1,6 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, planDay, remindersFor } from '@/lib/coach';
+import { now, planDay, remindersFor, toMin } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -28,9 +28,16 @@ export async function POST(req) {
   const { extra } = await body(req);
   const state = await loadState();
   try {
-    const day = await planDay(state, extra);
-    const prev = state.days[day.date];
-    if (prev) day.distractions = prev.distractions || 0;
+    const n = now();
+    const prev = state.days[n.date];
+    // Re-plan keeps what is already done or already over, and only replans the rest of today.
+    const keep = (prev?.blocks || []).filter((b) => b.done || toMin(b.end) <= n.mins);
+    const day = await planDay(state, extra, { keep });
+    day.blocks = [...keep, ...day.blocks.filter((b) => toMin(b.start) >= n.mins - 5)].sort((a, b) => toMin(a.start) - toMin(b.start));
+    if (prev) {
+      day.distractions = prev.distractions || 0;
+      if (prev.courage?.length) day.courage = prev.courage;
+    }
     state.days[day.date] = day;
     await saveState(state);
     return Response.json({ ok: true, day });
