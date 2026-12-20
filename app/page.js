@@ -349,6 +349,39 @@ function CoachTab({ state, api, load, setErr }) {
   );
 }
 
+function CopyLink({ label, text }) {
+  const [state, setState] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setState('ok');
+    } catch {
+      try {
+        const t = document.createElement('textarea');
+        t.value = text;
+        t.style.position = 'fixed';
+        t.style.opacity = '0';
+        document.body.appendChild(t);
+        t.focus();
+        t.select();
+        const ok = document.execCommand('copy');
+        t.remove();
+        setState(ok ? 'ok' : 'fail');
+      } catch { setState('fail'); }
+    }
+    setTimeout(() => setState(''), 2500);
+  }
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 14, fontWeight: 600 }}>{label}</div>
+      <div className="code" style={{ userSelect: 'all', WebkitUserSelect: 'all' }}>{text}</div>
+      <button className={`btn ${state === 'ok' ? 'good' : 'ghost'}`} style={{ width: '100%', padding: '10px 14px' }} onClick={copy}>
+        {state === 'ok' ? 'Copied ✓' : state === 'fail' ? "Couldn't copy: press and hold the link above, then choose Copy" : 'Copy link'}
+      </button>
+    </div>
+  );
+}
+
 function SetupTab({ state, savePart, keyVal }) {
   const [p, setP] = useState(state.profile);
   const [saved, setSaved] = useState(false);
@@ -388,13 +421,7 @@ function SetupTab({ state, savePart, keyVal }) {
       <div className="card">
         <h3>Shortcut links</h3>
         <p className="muted">Paste these into iPhone Shortcuts ("Get Contents of URL"). They contain your secret, so don't share them.</p>
-        {urls.map(([label, u]) => (
-          <div key={u} style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>{label}</div>
-            <div className="code" onClick={() => navigator.clipboard?.writeText(base + u)}>{base + u}</div>
-          </div>
-        ))}
-        <p className="muted">Tap a link to copy it.</p>
+        {urls.map(([label, u]) => <CopyLink key={u} label={label} text={base + u} />)}
       </div>
     </>
   );
