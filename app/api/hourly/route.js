@@ -1,31 +1,51 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { spokenNow, now, locate, isQuiet, materialize } from '@/lib/coach';
-import { silence, synthesize } from '@/lib/tts';
+import { spokenNow, now, locate, isQuiet, materialize, toMin } from '@/lib/coach';
+import { silence, synthesize, voiceMode, recordTts, redact } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
 
-// For hourly Shortcut automations: ONE "Get Contents of URL" + "Play Sound", nothing else.
-// Speaks only when there is a task on right now (or a focus session running).
-// Otherwise (no plan, free slot, day finished, silent mode) it returns a moment of silence.
-// Add &format=json to look at the text in a browser instead of hearing it.
+// What should the hourly check say right now? Empty text = stay silent.
+//  - a task is on now, or a focus session is running -> the usual "right now" line
+//  - 3:00-3:30 PM and nothing started today -> a nudge to start
+//  - 6-11 PM, all tasks finished for the day, no review yet -> "day's done, do your review"
+function hourlyText(state, n) {
+  if (isQuiet(state)) return '';
+  const day = state.days[n.date];
+  const { current, last } = locate(day, n.mins);
+  if (day?.focus || (current && !current.done)) return spokenNow(state);
+  if (!(day?.started > 0) && n.mins >= 15 * 60 && n.mins < 15 * 60 + 30) {
+    return `It's three o'clock and you haven't started anything today. Open Coach, tap Start, and do ten minutes. That's all.`;
+  }
+  if ((day?.blocks || []).length && last && n.mins >= toMin(last.end) && n.mins >= 18 * 60 && n.mins < 23 * 60 && !day.review) return spokenNow(state);
+  return '';
+}
+
+// For hourly Shortcut automations.
+//  ?format=json -> { speaks, say, mode }  mode is "cloud" (play the natural voice), "device" (use Speak Text / Zoe) or "none" (nothing to say)
+//  no format    -> the spoken audio itself (or a moment of silence), for Play Sound
 export async function GET(req) {
   if (!authed(req)) return deny();
   const state = await loadState();
   const n = now();
   if (materialize(state, n.date)) await saveState(state);
-  const day = state.days[n.date];
-  const { current } = locate(day, n.mins);
-  const busy = !!day?.focus || !!(current && !current.done);
-  const text = !isQuiet(state) && busy ? spokenNow(state) : '';
+  const text = hourlyText(state, n);
+  const mode = text ? voiceMode(state) : 'none';
 
   if (new URL(req.url).searchParams.get('format') === 'json') {
-    return Response.json({ speaks: !!text, say: text, quiet: isQuiet(state) ? 'yes' : 'no' });
+    return Response.json({ speaks: !!text, say: text, mode, quiet: isQuiet(state) ? 'yes' : 'no' });
   }
-  if (!text) return new Response(silence(), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' } });
-  const out = await synthesize(text.slice(0, 1000), state.settings?.cloudVoice);
-  if (out.error) {
-    // Stay silent rather than break the automation; the task-start notification still arrives as text.
-    return new Response(silence(), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'X-Coach-Error': out.error } });
-  }
+  const quietWav = (why) => new Response(silence(), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', ...(why ? { 'X-Coach-Error': why } : {}) } });
+  if (mode !== 'cloud') return quietWav();
+
+  // The cloud voice never gets your name or mission (see redact). Zoe, on the phone, keeps the real text.
+  const spoken = redact(text, state.profile).slice(0, 1000);
+  const voice = state.settings?.cloudVoice;
+  const out = await synthesize(spoken, voice);
+  try { // reload right before saving so we don't overwrite anything changed meanwhile
+    const fresh = await loadState();
+    recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice });
+    await saveState(fresh);
+  } catch (e) { console.error('RECORD FAILED', e); }
+  if (out.error) return quietWav(out.error); // the next hourly check will see mode "device" and use Zoe
   return new Response(out.data, { headers: { 'Content-Type': out.type, 'Cache-Control': 'no-store' } });
 }

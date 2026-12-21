@@ -1,6 +1,6 @@
 import { authed, deny, body } from '@/lib/auth';
-import { loadState } from '@/lib/store';
-import { VOICES, DEFAULT_VOICE, ttsReady, silence, synthesize } from '@/lib/tts';
+import { loadState, saveState } from '@/lib/store';
+import { VOICES, DEFAULT_VOICE, ttsReady, silence, synthesize, voiceMode, recordTts, redact } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req) {
@@ -15,10 +15,19 @@ export async function POST(req) {
   const text = String(b.text || '').trim().slice(0, 1000);
   // Silent mode gives an empty line: return a moment of silence so a Shortcut's Play Sound doesn't fail.
   if (!text) return new Response(silence(), { headers: { 'Content-Type': 'audio/wav' } });
+  let saved = {}, state = null;
+  try { state = await loadState(); saved = state.settings || {}; } catch {}
+  // Over today's free allowance (or Cloudflare just failed): say so, the app then uses the phone's voice.
+  if (state && voiceMode(state) === 'device') return Response.json({ error: 'Natural voice paused for now, using the phone voice' }, { status: 429 });
   // Shortcuts send only the text: use the voice picked in the app (saved in settings).
-  let saved = {};
-  if (!b.voice) { try { saved = (await loadState()).settings || {}; } catch {} }
-  const out = await synthesize(text, b.voice || saved.cloudVoice);
+  const voice = b.voice || saved.cloudVoice;
+  const spoken = redact(text, state?.profile);
+  const out = await synthesize(spoken, voice);
+  try {
+    const fresh = await loadState();
+    recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice });
+    await saveState(fresh);
+  } catch {}
   if (out.error) return Response.json({ error: out.error }, { status: out.status });
   return new Response(out.data, { headers: { 'Content-Type': out.type, 'Cache-Control': 'private, max-age=86400' } });
 }
