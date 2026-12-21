@@ -34,6 +34,14 @@ export async function GET(req) {
   if (new URL(req.url).searchParams.get('format') === 'json') {
     return Response.json({ speaks: !!text, say: text, mode, quiet: isQuiet(state) ? 'yes' : 'no' });
   }
+  if (new URL(req.url).searchParams.get('debug') === '1') { // shows what the voice call did, as text
+    const spoken = redact(text || 'Debug test line. If you can hear this, the voice works.', state.profile).slice(0, 300);
+    if (mode === 'device') return Response.json({ mode, note: 'Cloud voice is paused; the shortcut would use Zoe', downUntil: state.tts?.downUntil || null, chars: state.tts?.chars || 0 });
+    const out = await synthesize(spoken, state.settings?.cloudVoice);
+    const bytes = out.data ? (out.data.byteLength ?? out.data.length ?? 0) : 0;
+    try { const fresh = await loadState(); recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice: state.settings?.cloudVoice }); await saveState(fresh); } catch {}
+    return Response.json({ mode, spoken, ok: !out.error, error: out.error || null, status: out.status || null, contentType: out.type || null, bytes });
+  }
   const quietWav = (why) => new Response(silence(), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', ...(why ? { 'X-Coach-Error': why } : {}) } });
   if (mode !== 'cloud') return quietWav();
 
