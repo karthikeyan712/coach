@@ -138,6 +138,8 @@ label { display: block; font-size: 14px; font-weight: 600; color: var(--t1); mar
 .kind { background: var(--card); border: 1px solid var(--line); color: #c9ced8; border-radius: 14px; padding: 14px 10px; font-weight: 600; font-size: 15px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .kind span { font-size: 24px; }
 .kind.on { background: #1d2140; border-color: var(--accent); color: var(--t1); }
+.why { margin-top: 14px; background: #11241b; border: 1px solid #23503a; border-radius: 12px; padding: 12px; font-size: 15px; line-height: 1.45; color: #d7f5e6; }
+.why span { display: block; font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: #7fe0b0; margin-bottom: 4px; }
 .steps { margin: 10px 0 0; padding-left: 20px; font-size: 16px; line-height: 1.7; color: #e6e8ec; }
 
 /* Plan */

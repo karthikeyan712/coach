@@ -96,3 +96,13 @@ Not part of the app, but they help a lot when you work alone at home:
 - "I'm distracted" asks what's pulling you and gives a fixed reset (no AI). Shortcut: `/api/distracted?k=…&kind=scroll` (kinds: scroll, tv, urge, think, tired, avoid).
 - Low-energy day: 3 things only. Courage counts tries (5 tries = next level).
 - Privacy: only active project names, task names, wake/sleep, chat messages and review wins go to Gemini. Name, mission, goals, notes, ideas and the distraction log never do.
+
+## Push notifications + lock-screen widget (Dec 2026)
+**Push (like Will You):**
+1. Vercel → Settings → Environment Variables: add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (from `vapid-keys.txt`, next to this folder, never commit it) and `VAPID_SUBJECT` = `mailto:your@email`. Redeploy.
+2. Supabase → SQL Editor: paste `supabase-cron.sql` with your app address and APP_SECRET filled in → Run. It calls `/api/tick` every 5 minutes.
+3. On the iPhone, open Coach from the Home Screen → You → ⚙ Settings → Notifications → Turn on notifications.
+
+Nudges: task starting, 10 minutes into a focus and every 30 minutes after, missed must-dos, urge check, break over, nothing started by 11 AM. No AI.
+
+**Lock-screen widget:** install the free Scriptable app, paste `Coach widget for Scriptable.js` into a new script (fill in APP and SECRET), then add a Scriptable widget to the lock screen and pick that script. Shows the task, a live count-up timer while you focus, and what's next.

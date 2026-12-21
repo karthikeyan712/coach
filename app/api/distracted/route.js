@@ -17,7 +17,8 @@ async function handle(req) {
   day.slips = [...(day.slips || []), { kind, hm: n.hm }].slice(-30);
   const task = pickTask(state, n.date, n.mins);
   await saveState(state);
-  return Response.json({ say: rescueLine(state, kind, task?.title), task, quiet: isQuiet(state) ? 'yes' : 'no' });
+  const text = rescueLine(state, kind, task?.title);
+  return Response.json({ say: isQuiet(state) ? '' : text, note: text, task, quiet: isQuiet(state) ? 'yes' : 'no' });
 }
 export const GET = handle;
 export const POST = handle;

@@ -35,10 +35,11 @@ export async function GET(req) {
   if (!day?.planned) {
     try { day = await build(state, n.date, ''); }
     catch (e) {
-      return Response.json({ say: isQuiet(state) ? '' : `Good morning ${state.profile.name}. I couldn't reach Gemini to plan today. Open Coach and tap Plan.`, reminders: [], error: String(e) });
+      const msg = `Good morning ${state.profile.name}. I couldn't reach Gemini to plan today. No problem: open Coach and tap Start.`;
+      return Response.json({ say: isQuiet(state) ? '' : msg, note: msg, reminders: [], error: String(e) });
     }
   }
-  return Response.json({ say: isQuiet(state) ? '' : day.briefing, quiet: isQuiet(state) ? 'yes' : 'no', reminders: remindersFor(day) });
+  return Response.json({ say: isQuiet(state) ? '' : day.briefing, note: day.briefing, quiet: isQuiet(state) ? 'yes' : 'no', reminders: remindersFor(day) });
 }
 
 // POST from the app: { extra?, which?: 'today' | 'tomorrow' }

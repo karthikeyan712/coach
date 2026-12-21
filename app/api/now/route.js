@@ -11,5 +11,7 @@ export async function GET(req) {
   if (materialize(state, n.date)) await saveState(state);
   const { current } = locate(state.days[n.date], n.mins);
   const quiet = isQuiet(state);
-  return Response.json({ say: quiet ? '' : spokenNow(state), quiet: quiet ? 'yes' : 'no', title: current?.title || 'Coach' });
+  const text = spokenNow(state);
+  // `note` always has the text, so a Shortcut can show it as a notification even in silent mode.
+  return Response.json({ say: quiet ? '' : text, note: text, quiet: quiet ? 'yes' : 'no', title: current?.title || 'Coach' });
 }

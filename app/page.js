@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 
 const TZ = 'Asia/Kolkata';
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -136,6 +137,15 @@ function pickTask(state, day, date, mins) {
     || asBlock(open.find((b) => toMin(b.start) > mins))
     || null;
 }
+// Focus runs until you stop it. Minutes are capped at 3 hours in case you forget.
+const focusMins = (f, at = Date.now()) => Math.max(0, Math.min(180, Math.round((at - f.startedAt) / 60000)));
+function closeFocusDay(d) {
+  const f = d.focus;
+  if (!f) return d;
+  const mins = focusMins(f);
+  return { ...d, focus: null, focusMins: (d.focusMins || 0) + mins, sessions: [...(d.sessions || []), { title: f.title, mins, at: f.startedAt }].slice(-30) };
+}
+const minsText = (m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m} min`);
 const timeOf = (ms) => new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: TZ }).toUpperCase();
 
 function CopyLink({ label, text }) {
@@ -264,6 +274,7 @@ export default function App() {
   useEffect(() => { setKey(localStorage.getItem('coachKey') || ''); }, []);
   useEffect(() => { const t = setInterval(() => setTick(clock()), 10000); return () => clearInterval(t); }, []);
   useEffect(() => { window.speechSynthesis?.getVoices(); }, []);
+  useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3500); return () => clearTimeout(t); }, [toast]);
 
   const api = useCallback(async (path, opts = {}) => {
@@ -351,7 +362,7 @@ export default function App() {
       if (!r.focus) setToast(r.say);
     } catch (e) { setErr(e.message); }
   }
-  const endFocus = (p = {}) => patchDay(today, { focus: null, ...p });
+  const endFocus = (p = {}) => commit({ days: [{ ...closeFocusDay(dayOf(today)), ...p }] });
 
   // Put a routine's tasks into today and tomorrow (replacing any unfinished copies).
   function routineDays(routines) {
@@ -548,10 +559,15 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
       <h1 className="h1" style={{ marginTop: 14 }}>{greet}, {state.profile.name}</h1>
       <div className="stats">
         <div className="stat"><b style={{ color: 'var(--accent)' }}>{day.started || 0}</b><span>started today</span></div>
+        <div className="stat"><b style={{ color: 'var(--star)' }}>{minsText((day.focusMins || 0) + (day.focus ? focusMins(day.focus) : 0))}</b><span>focused</span></div>
         <div className="stat"><b style={{ color: 'var(--good)' }}>{finished}</b><span>finished</span></div>
-        <div className="stat"><b style={{ color: 'var(--star)' }}>{day.courageTries || 0}</b><span>courage tries</span></div>
       </div>
 
+      {day.urgeUntil && day.urgeUntil > Date.now() - 30 * 60000 && (
+        <div className="banner calm" onClick={() => patchDay(today, { urgeUntil: null })}>
+          {day.urgeUntil > Date.now() ? `Urge check at ${timeOf(day.urgeUntil)}. Do something else till then.` : 'Urge check: still want it? Usually it has passed. Tap to clear.'}
+        </div>
+      )}
       {onBreak && <div className="banner calm">Planned break until {timeOf(day.breakUntil)}. Guilt-free. Then tap Start.</div>}
 
       {avoided && !day.mvd && (
@@ -659,74 +675,65 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   );
 }
 
-// ---------- FOCUS (after Start) ----------
-function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, startTask, setRescue, tick, say, commit, patchDay }) {
+// ---------- FOCUS (after Start): keeps counting until you stop ----------
+function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue, tick, say, commit, patchDay }) {
   const [smaller, setSmaller] = useState(false);
   const [step, setStep] = useState('');
-  const spokeEnd = useRef(false);
+  const spokeTen = useRef(false);
   void tick; // re-renders every few seconds
   const now = Date.now();
-  const total = Math.max(1, focus.endsAt - focus.startedAt);
-  const ended = now >= focus.endsAt;
-  const pct = Math.min(1, (now - focus.startedAt) / total);
+  const worked = focusMins(focus, now);
+  const past = now >= focus.endsAt; // first 10 minutes done
+  const pct = past ? 1 : Math.min(1, (now - focus.startedAt) / Math.max(1, focus.endsAt - focus.startedAt));
   const C = 2 * Math.PI * 86;
   useEffect(() => {
-    if (ended && !spokeEnd.current) { spokeEnd.current = true; say(`${focus.mins} minutes done. That's a start. Keep going, or call it done.`); }
-  }, [ended]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (past && !spokeTen.current) { spokeTen.current = true; say("Ten minutes done. That's a start. Keep going, I'm counting."); }
+  }, [past]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = { src: focus.src, id: focus.id };
-  const day = dayOf(today);
   function finished() {
+    const d = closeFocusDay(dayOf(today));
     if (focus.src === 'block') {
-      commit({ days: [{ ...day, focus: null, blocks: day.blocks.map((b) => (b.id === focus.id ? { ...b, done: true, skipped: false } : b)) }] });
+      commit({ days: [{ ...d, blocks: d.blocks.map((b) => (b.id === focus.id ? { ...b, done: true, skipped: false } : b)) }] });
     } else {
-      commit({ inbox: state.inbox.map((x) => (x.id === focus.id ? { ...x, done: true } : x)), days: [{ ...day, focus: null, extraDone: (day.extraDone || 0) + 1 }] });
+      commit({ inbox: state.inbox.map((x) => (x.id === focus.id ? { ...x, done: true } : x)), days: [{ ...d, extraDone: (d.extraDone || 0) + 1 }] });
     }
-    say('Done. That is how it is done.');
+    say(`Done. ${worked} minutes of real work.`);
   }
   function saveSmaller() {
     if (!step.trim()) return;
     setTask(t, focus.src === 'block' ? { detail: step.trim() } : { step: step.trim() });
-    spokeEnd.current = false;
-    patchDay(today, { focus: { ...focus, detail: step.trim(), startedAt: Date.now(), endsAt: Date.now() + 10 * 60000, mins: 10 } });
+    // Keep counting from the same start; give the new step a fresh 10 minutes.
+    patchDay(today, { focus: { ...focus, detail: step.trim(), endsAt: Date.now() + 10 * 60000 } });
+    spokeTen.current = false;
     setSmaller(false);
   }
   return (
     <div className="focus">
       <div className="row-between">
         <span className="hero-k">FOCUS · ONE THING</span>
-        <button className="link" style={{ marginTop: 0, color: 'var(--t3)' }} onClick={() => endFocus()}>✕ Exit</button>
+        <button className="link" style={{ marginTop: 0, color: 'var(--t3)' }} onClick={() => endFocus()}>■ Stop</button>
       </div>
       <div className="focus-mid">
         <svg width="200" height="200" viewBox="0 0 200 200" aria-hidden="true">
           <circle cx="100" cy="100" r="86" fill="none" stroke="#232838" strokeWidth="10" />
-          <circle cx="100" cy="100" r="86" fill="none" stroke={ended ? '#3ECF8E' : '#8B9CFF'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
-          <text x="100" y="96" textAnchor="middle" fill="#F3F4F6" fontFamily="Space Grotesk, sans-serif" fontWeight="700" fontSize="22">{ended ? 'Time' : 'Until'}</text>
-          <text x="100" y="124" textAnchor="middle" fill="#C9D1FF" fontFamily="Space Grotesk, sans-serif" fontWeight="700" fontSize="24">{ended ? "'s up" : timeOf(focus.endsAt)}</text>
+          <circle cx="100" cy="100" r="86" fill="none" stroke={past ? '#3ECF8E' : '#8B9CFF'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
+          <text x="100" y="92" textAnchor="middle" fill="#B4BAC6" fontFamily="Inter, sans-serif" fontWeight="600" fontSize="15">{past ? 'Working' : 'First 10 min'}</text>
+          <text x="100" y="128" textAnchor="middle" fill="#F3F4F6" fontFamily="Space Grotesk, sans-serif" fontWeight="700" fontSize="34">{past ? minsText(worked) : `till ${timeOf(focus.endsAt).replace(' AM', '').replace(' PM', '')}`}</text>
         </svg>
         <h1 className="focus-title">{focus.title}</h1>
         {focus.detail && <p className="hero-detail" style={{ textAlign: 'center' }}><span>Start with:</span> {focus.detail}</p>}
-        {!ended && <p className="hint center">Phone face down. Only this. I'll tell you when it's up.</p>}
+        <p className="hint center">{past ? "10 minutes done. I'll keep counting until you tap a button." : "Phone face down. Only this. I'll keep counting after 10 minutes."}</p>
       </div>
-
-      {ended && (
-        <div className="after">
-          <p className="lbl" style={{ marginLeft: 0 }}>{focus.mins} minutes done</p>
-          <p className="big-text" style={{ marginTop: 0 }}>That's a start. Keep going?</p>
-          <div className="row">
-            <button className="btn primary" onClick={() => { spokeEnd.current = false; patchDay(today, { focus: { ...focus, startedAt: Date.now(), endsAt: Date.now() + 25 * 60000, mins: 25 } }); }}>+25 min</button>
-            <button className="btn good-ghost" onClick={() => endFocus()}>Done for now</button>
-          </div>
-        </div>
-      )}
 
       {smaller ? (
         <div style={{ marginTop: 12 }}>
           <Field value={step} onChange={setStep} placeholder="Tiniest next step? e.g. write one line" onEnter={saveSmaller} />
-          <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={saveSmaller}>Save and restart 10 min</button>
+          <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={saveSmaller}>Save, keep going</button>
         </div>
       ) : (
         <div style={{ marginTop: 12 }}>
-          <button className="btn good big" onClick={finished}>✓ Finished it</button>
+          <button className="btn good big" onClick={finished}>✓ Finished the task</button>
+          <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { endFocus(); say(`Paused. ${worked} minutes logged.`); }}>Done for now · log {minsText(worked)}</button>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn ghost sm" onClick={() => { setSmaller(true); setStep(''); }}>I'm stuck: make it smaller</button>
             <button className="btn danger-soft sm" onClick={() => { endFocus(); setRescue(true); }}>Distracted</button>
@@ -738,32 +745,40 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, startTask,
 }
 
 // ---------- I'M DISTRACTED (no AI) ----------
-const KINDS = [
-  ['scroll', '📱', 'Scrolling'], ['tv', '📺', 'TV / videos'], ['urge', '🔥', 'Urge to watch porn'],
-  ['think', '🌀', 'Overthinking'], ['tired', '😴', 'Tired / low'], ['avoid', '🙈', 'Avoiding a task'],
-];
-const STEPS = {
-  scroll: ['Put the phone in another room, or face down out of reach.', 'Stand up. Drink a full glass of water.', '10 slow breaths at the window.'],
-  tv: ['Switch the TV off at the plug, not the remote.', 'Leave the room for 2 minutes.', 'Drink a glass of water.'],
-  urge: ['Leave the room you are in right now.', '10 push-ups, or cold water on your face.', 'The urge peaks and fades in a few minutes if you don\'t feed it.'],
-  think: ['Stop deciding. You don\'t need the perfect choice.', 'Write the next tiny action on paper.', 'Start it for 10 minutes. Nothing else.'],
-  tired: ['Tired is real. Drink water, eat something.', 'Then just 10 minutes on one thing,', 'or switch to a low-energy day: 3 things only.'],
-  avoid: ['It feels big, so make it tiny.', 'Open the file. Write one line.', 'That\'s it. Ten minutes.'],
-};
+// Resets rotate so the same one doesn't come back until you've seen them all.
+function nextReset(kind) {
+  const all = RESETS[kind].map((_, i) => i);
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('coachResets') || '{}'); } catch {}
+  let used = (seen[kind] || []).filter((i) => i < all.length);
+  if (used.length >= all.length) used = [];
+  const left = all.filter((i) => !used.includes(i));
+  const pick = left[Math.floor(Math.random() * left.length)];
+  seen[kind] = [...used, pick];
+  try { localStorage.setItem('coachResets', JSON.stringify(seen)); } catch {}
+  return pick;
+}
 function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDay, onClose, say, setErr }) {
   const [kind, setKind] = useState('');
-  const [task, setTaskPick] = useState(() => pickTask(state, dayOf(today), today, tick.mins));
+  const [idx, setIdx] = useState(0);
+  const [tip] = useState(() => Math.floor(Math.random() * 100));
+  const [task] = useState(() => pickTask(state, dayOf(today), today, tick.mins));
+  const steps = kind ? RESETS[kind][idx] : [];
   async function choose(k) {
-    setKind(k);
-    try { const r = await api('/api/distracted', { method: 'POST', body: JSON.stringify({ kind: k }) }); say(r.say); load(); }
+    const i = nextReset(k);
+    setKind(k); setIdx(i);
+    say(RESETS[k][i].join(' '));
+    try { await api('/api/distracted', { method: 'POST', body: JSON.stringify({ kind: k }) }); load(); }
     catch (e) { setErr(e.message); }
   }
+  function another() { const i = nextReset(kind); setIdx(i); say(RESETS[kind][i].join(' ')); }
   // Pattern over the last 7 days: how many slips, when, and what kind.
   const week = Object.entries(state.days || {}).filter(([d]) => d > addDays(today, -7)).flatMap(([, d]) => d.slips || []);
   const bucket = (hm) => { const h = +hm.slice(0, 2); return h < 12 ? 'mornings' : h < 15 ? '12–3 PM' : h < 18 ? '3–6 PM' : h < 21 ? '6–9 PM' : 'late night'; };
   const top = (arr) => Object.entries(arr.reduce((m, x) => ((m[x] = (m[x] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1])[0]?.[0];
   const when = top(week.map((s) => bucket(s.hm)));
   const what = KINDS.find((k) => k[0] === top(week.map((s) => s.kind)))?.[2]?.toLowerCase();
+  const tips = kind ? HARDER[kind] : [];
   return (
     <div className="wrap">
       <button className="link" style={{ marginTop: 0 }} onClick={onClose}>‹ Back</button>
@@ -774,8 +789,11 @@ function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDa
       </div>
       {kind && (
         <div className="hero">
-          <span className="hero-k">2-MINUTE RESET</span>
-          <ol className="steps">{STEPS[kind].map((s) => <li key={s}>{s}</li>)}</ol>
+          <div className="row-between"><span className="hero-k">2-MINUTE RESET</span><button className="link" style={{ marginTop: 0 }} onClick={another}>↻ Another idea</button></div>
+          <ol className="steps">{steps.map((x) => <li key={x}>{x}</li>)}</ol>
+          {kind === 'urge' && state.profile.mission && (
+            <div className="why"><span>Remember why</span>{state.profile.mission}</div>
+          )}
           {kind === 'tired' ? (
             <>
               <button className="btn primary start" onClick={() => { patchDay(today, { mvd: true }); onClose(); }}>Switch to a low-energy day</button>
@@ -784,11 +802,22 @@ function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDa
           ) : (
             <>
               {task
-                ? <button className="btn primary start" onClick={() => startTask(task)}>▶ Back to: {task.title} · 10 min</button>
+                ? <button className="btn primary start" onClick={() => startTask(task)}>▶ Back to: {task.title}</button>
                 : <button className="btn primary start" onClick={onClose}>Back to Now</button>}
-              <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { patchDay(today, { breakUntil: Date.now() + 20 * 60000 }); onClose(); }}>Planned break: 20 min, guilt-free</button>
+              {['urge', 'scroll', 'tv'].includes(kind) && (
+                <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { patchDay(today, { urgeUntil: Date.now() + 10 * 60000 }); onClose(); }}>Wait 10 minutes first, then decide</button>
+              )}
+              {kind !== 'urge' && (
+                <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { patchDay(today, { breakUntil: Date.now() + 20 * 60000 }); onClose(); }}>Planned break: 20 min, guilt-free</button>
+              )}
             </>
           )}
+        </div>
+      )}
+      {kind && tips.length > 0 && (
+        <div className="card">
+          <p className="lbl" style={{ marginLeft: 0 }}>Make it harder next time</p>
+          <p style={{ margin: 0, lineHeight: 1.5 }}>{tips[tip % tips.length]}</p>
         </div>
       )}
       {week.length > 0 && (
@@ -1038,7 +1067,7 @@ function ReviewView({ state, today, dayOf, api, load, setErr, say, goTomorrow, o
       <h1 className="h1" style={{ marginTop: 10 }}>End-of-day review</h1>
       <p className="sub">Two minutes before bed. Unfinished must-dos move to your task list.</p>
       <div className="stats">
-        <div className="stat"><b>{day.started || 0}</b><span>started</span></div>
+        <div className="stat"><b style={{ color: 'var(--accent)' }}>{minsText(day.focusMins || 0)}</b><span>focused</span></div>
         <div className="stat"><b style={{ color: 'var(--good)' }}>{blocks.filter((b) => b.done).length + (day.extraDone || 0)}</b><span>finished</span></div>
         <div className="stat"><b style={{ color: 'var(--star)' }}>{mustLeft}</b><span>must-do left</span></div>
       </div>
@@ -1104,7 +1133,58 @@ function VoiceSettings() {
   );
 }
 
-function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose }) {
+// Push notifications, like Will You: needs the app on the Home Screen (iOS 16.4+).
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+function PushCard({ api }) {
+  const [info, setInfo] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const supported = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const perm = supported ? Notification.permission : 'unsupported';
+  useEffect(() => { api('/api/push').then(setInfo).catch(() => {}); }, [api]);
+  async function enable() {
+    setBusy(true); setMsg('');
+    try {
+      if (!info?.ready) throw new Error('Not set up on the server yet: add the VAPID keys in Vercel (see the setup guide).');
+      const p = await Notification.requestPermission();
+      if (p !== 'granted') throw new Error('Notifications were not allowed. Turn them on in iPhone Settings → Notifications → Coach.');
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
+      const r = await api('/api/push', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+      setInfo({ ...info, devices: r.devices });
+      setMsg('On ✓ You should get a test notification now.');
+    } catch (e) { setMsg(e.message); }
+    setBusy(false);
+  }
+  async function test() {
+    setBusy(true);
+    try { const r = await api('/api/push', { method: 'POST', body: JSON.stringify({ test: true }) }); setMsg(r.sent ? 'Sent ✓' : 'Nothing was delivered. Tap Turn on again.'); }
+    catch (e) { setMsg(e.message); }
+    setBusy(false);
+  }
+  return (
+    <div className="card">
+      <h2 className="h2">Notifications</h2>
+      <p className="hint" style={{ marginTop: 4 }}>Nudges on your lock screen: when a task starts, at 10 minutes and every 30 minutes while you focus, missed must-dos, urge checks and break ends. They come even in silent mode.</p>
+      {!supported ? (
+        <p className="hint">Open Coach from its Home Screen icon (not Safari) to turn these on. Needs iOS 16.4 or newer.</p>
+      ) : (
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="btn primary" disabled={busy} onClick={enable}>{perm === 'granted' && info?.devices ? 'Turn on again' : 'Turn on notifications'}</button>
+          {info?.devices > 0 && <button className="btn ghost" disabled={busy} onClick={test}>Send test</button>}
+        </div>
+      )}
+      {msg && <p className="hint">{msg}</p>}
+    </div>
+  );
+}
+
+function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, api }) {
   const [links, setLinks] = useState(false);
   const style = styleKey(state.profile.style);
   const lvl = state.courageLevel || 1;
@@ -1116,6 +1196,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose }
     ['Done (marks current task done)', `/api/done?k=${keyVal}`],
     ["I'm distracted", `/api/distracted?k=${keyVal}`],
     ['Add task (POST JSON {"text": "…"})', `/api/add?k=${keyVal}`],
+    ['Lock-screen widget (for Scriptable)', `/api/widget?k=${keyVal}`],
   ];
   return (
     <div className="overlay">
@@ -1128,6 +1209,8 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose }
           <p style={{ margin: '8px 0 4px' }}><Tag ai /> Active project names, task names, wake/sleep times, your chat messages, and your end-of-day wins.</p>
           <p style={{ margin: '8px 0 0' }}><Tag /> Your name, mission, goals, notes, ideas, distraction log and courage progress. Never sent.</p>
         </div>
+
+        <PushCard api={api} />
 
         <div className="card">
           <h2 className="h2">Coach style</h2>
@@ -1161,6 +1244,13 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose }
           <button className="row-between plain" onClick={() => setLinks(!links)}><h2 className="h2">Shortcut links</h2><span className="chev">{links ? '▾' : '›'}</span></button>
           {links && <div style={{ marginTop: 10 }}>
             <p className="hint" style={{ marginTop: 0 }}>Only needed when setting up a shortcut. They contain your password, so don't share them.</p>
+            <div className="hintbox" style={{ marginBottom: 10 }}>
+              <b>Want a phone banner too (works in silent mode)?</b>
+              <ol>
+                <li>In a shortcut, after <b>Speak Text</b>, add <b>Get Dictionary Value</b>, key <b>note</b>, from <b>Contents of URL</b>.</li>
+                <li>Then add <b>Show Notification</b> with that value.</li>
+              </ol>
+            </div>
             {urls.map(([label, u]) => <CopyLink key={u} label={label} text={base + u} />)}
           </div>}
         </div>
@@ -1169,7 +1259,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose }
   );
 }
 
-function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice }) {
+function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice, api }) {
   const [p, setP] = useState({ ...state.profile, projects: [0, 1, 2].map((i) => state.profile.projects?.[i] || '') });
   const [saved, setSaved] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -1223,7 +1313,7 @@ function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice
         {!routines.length && <p className="hint">Nothing yet. Tap + Add, e.g. "Gym, 11 AM, Mon–Sat".</p>}
       </section>
 
-      {settings && <Settings {...{ state, commit, ladder, keyVal, voice, toggleVoice }} onClose={() => setSettings(false)} />}
+      {settings && <Settings {...{ state, commit, ladder, keyVal, voice, toggleVoice, api }} onClose={() => setSettings(false)} />}
     </>
   );
 }
