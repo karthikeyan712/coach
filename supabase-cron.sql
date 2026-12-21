@@ -7,7 +7,7 @@ create extension if not exists pg_net;
 select cron.schedule(
   'coach-tick',
   '*/5 * * * *',
-  $$ select net.http_get('https://YOUR-APP.vercel.app/api/tick?k=YOUR_APP_SECRET'); $$
+  $$ select net.http_get('https://coach-nine-navy.vercel.app/api/tick?k=koach7$'); $$
 );
 
 -- To stop it later:  select cron.unschedule('coach-tick');

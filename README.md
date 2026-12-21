@@ -106,3 +106,13 @@ Not part of the app, but they help a lot when you work alone at home:
 Nudges: task starting, 10 minutes into a focus and every 30 minutes after, missed must-dos, urge check, break over, nothing started by 11 AM. No AI.
 
 **Lock-screen widget:** install the free Scriptable app, paste `Coach widget for Scriptable.js` into a new script (fill in APP and SECRET), then add a Scriptable widget to the lock screen and pick that script. Shows the task, a live count-up timer while you focus, and what's next.
+
+## Natural voice inside the app (Microsoft Azure, free)
+
+1. Sign in at portal.azure.com (a free account; it may ask for a card to verify you, but the F0 tier never charges).
+2. Create a resource → search **Speech** → Create. Region: **Central India**. Pricing tier: **Free F0**.
+3. Open the resource → **Keys and Endpoint**. Copy **KEY 1** and the **Location/Region** (for example `centralindia`).
+4. In Vercel → Settings → Environment Variables add `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`, then redeploy.
+5. In Coach: You → ⚙ Settings → Voice → **Natural voice (Microsoft)**, pick a voice, tap **Test voice**.
+
+If Azure isn't set up or fails, Coach falls back to the iPhone voice by itself. Shortcuts still use the Siri voice; this only changes the voice inside the app.

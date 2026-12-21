@@ -45,9 +45,65 @@ function pickVoice(voices, name) {
   const en = voices.filter((v) => v.lang?.startsWith('en'));
   return en.find((v) => /premium|enhanced|neural|natural/i.test(v.name)) || en.find((v) => v.lang === 'en-IN') || en[0] || null;
 }
-function speak(text) {
-  if (!text || typeof window === 'undefined' || !window.speechSynthesis) return;
-  const p = { rate: 1, pitch: 1.05, ...voicePrefs() };
+// Microsoft natural voice (Azure). iPhone only lets a page play sound after a tap,
+// so the first tap anywhere "unlocks" one audio player that is reused for every line.
+let player = null;
+let azureOff = false; // set when Azure isn't set up or fails, so we stop trying until reload
+let speakId = 0;
+const clips = new Map(); // text -> audio URL, so repeated lines don't use the free quota again
+function silentWav() {
+  const n = 240, b = new DataView(new ArrayBuffer(44 + n));
+  const w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 24000, true); b.setUint32(28, 24000, true);
+  b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+function unlockAudio() {
+  if (player || typeof Audio === 'undefined') return;
+  player = new Audio();
+  player.playsInline = true;
+  player.src = silentWav();
+  player.play().catch(() => {});
+}
+function stopSpeaking() {
+  try { player?.pause(); } catch {}
+  window.speechSynthesis?.cancel();
+}
+async function speak(text) {
+  if (!text || typeof window === 'undefined') return;
+  const p = { rate: 1, pitch: 1.05, engine: 'azure', ...voicePrefs() };
+  const id = ++speakId;
+  stopSpeaking();
+  if (p.engine === 'azure' && !azureOff) {
+    try {
+      const k = `${p.azureVoice || ''}|${p.rate}|${text}`;
+      let url = clips.get(k);
+      if (!url) {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-coach-key': localStorage.getItem('coachKey') || '' },
+          body: JSON.stringify({ text, voice: p.azureVoice, rate: p.rate }),
+        });
+        if (!res.ok) {
+          if (res.status === 503 || res.status === 401) azureOff = true;
+          throw new Error(`tts ${res.status}`);
+        }
+        url = URL.createObjectURL(await res.blob());
+        clips.set(k, url);
+      }
+      if (id !== speakId) return; // a newer line started meanwhile
+      if (!player) { player = new Audio(); player.playsInline = true; }
+      player.src = url;
+      await player.play();
+      return;
+    } catch { if (id !== speakId) return; /* fall back to the phone's voice below */ }
+  }
+  speakDevice(text, p);
+}
+function speakDevice(text, p) {
+  if (!window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.voice = pickVoice(window.speechSynthesis.getVoices(), p.name);
@@ -274,6 +330,12 @@ export default function App() {
   useEffect(() => { setKey(localStorage.getItem('coachKey') || ''); }, []);
   useEffect(() => { const t = setInterval(() => setTick(clock()), 10000); return () => clearInterval(t); }, []);
   useEffect(() => { window.speechSynthesis?.getVoices(); }, []);
+  useEffect(() => {
+    const u = () => unlockAudio();
+    window.addEventListener('pointerdown', u, { once: true });
+    window.addEventListener('keydown', u, { once: true });
+    return () => { window.removeEventListener('pointerdown', u); window.removeEventListener('keydown', u); };
+  }, []);
   useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3500); return () => clearTimeout(t); }, [toast]);
 
@@ -1106,8 +1168,15 @@ function VoiceSettings() {
     window.speechSynthesis?.addEventListener?.('voiceschanged', get);
     return () => window.speechSynthesis?.removeEventListener?.('voiceschanged', get);
   }, []);
-  const update = (p) => { const n = { ...prefs, ...p }; setPrefs(n); localStorage.setItem('coachVoice', JSON.stringify(n)); };
+  const [ms, setMs] = useState(null); // { ready, voices, defaultVoice } from /api/tts
+  useEffect(() => {
+    fetch('/api/tts', { headers: { 'x-coach-key': localStorage.getItem('coachKey') || '' } })
+      .then((r) => r.json()).then(setMs).catch(() => setMs({ ready: false, voices: [] }));
+  }, []);
+  const update = (p) => { const n = { ...prefs, ...p }; setPrefs(n); localStorage.setItem('coachVoice', JSON.stringify(n)); azureOff = false; };
   const chosen = pickVoice(voices, prefs.name);
+  const engine = prefs.engine || 'azure';
+  const useMs = engine === 'azure';
   return (
     <div className="card">
       <h2 className="h2">Voice</h2>
@@ -1120,13 +1189,37 @@ function VoiceSettings() {
         </ol>
       </div>
       <label>Voice inside this app</label>
-      <select value={chosen?.name || ''} onChange={(e) => update({ name: e.target.value })}>
-        {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
-      </select>
-      <p className="hint">iPhone doesn't let web apps use downloaded voices like Zoe, so only basic voices appear here.</p>
+      <button className={`choice ${useMs ? 'on' : ''}`} onClick={() => update({ engine: 'azure' })}>
+        <b>Natural voice (Microsoft)</b>
+        <span className="hint">Sounds like a person. Free up to 500,000 characters a month, far more than Coach uses.</span>
+      </button>
+      <button className={`choice ${!useMs ? 'on' : ''}`} onClick={() => update({ engine: 'device' })}>
+        <b>iPhone basic voice</b>
+        <span className="hint">Works offline, nothing leaves the phone. Sounds robotic.</span>
+      </button>
+
+      {useMs && ms && !ms.ready && (
+        <p className="hint" style={{ color: 'var(--star)' }}>Not set up yet: add AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in Vercel, then redeploy. Until then the iPhone voice is used.</p>
+      )}
+      {useMs && ms?.ready && (
+        <>
+          <select value={prefs.azureVoice || ms.defaultVoice} onChange={(e) => update({ azureVoice: e.target.value })}>
+            {ms.voices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <p className="hint"><span className="tag ai">✦ Sent to Microsoft</span> Only the sentence being spoken (for example a task name or a coach reply). Your mission, goals and notes are never spoken, so never sent.</p>
+        </>
+      )}
+      {!useMs && (
+        <>
+          <select value={chosen?.name || ''} onChange={(e) => update({ name: e.target.value })}>
+            {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
+          </select>
+          <p className="hint">iPhone doesn't let web apps use downloaded voices like Zoe, so only basic voices appear here.</p>
+        </>
+      )}
       <div className="row">
         <div style={{ flex: 1 }}><label>Speed {prefs.rate.toFixed(2)}</label><input type="range" min="0.8" max="1.3" step="0.05" value={prefs.rate} onChange={(e) => update({ rate: +e.target.value })} style={{ padding: 0 }} /></div>
-        <div style={{ flex: 1 }}><label>Pitch {prefs.pitch.toFixed(2)}</label><input type="range" min="0.8" max="1.4" step="0.05" value={prefs.pitch} onChange={(e) => update({ pitch: +e.target.value })} style={{ padding: 0 }} /></div>
+        {!useMs && <div style={{ flex: 1 }}><label>Pitch {prefs.pitch.toFixed(2)}</label><input type="range" min="0.8" max="1.4" step="0.05" value={prefs.pitch} onChange={(e) => update({ pitch: +e.target.value })} style={{ padding: 0 }} /></div>}
       </div>
       <button className="btn ghost" style={{ width: '100%', marginTop: 12 }} onClick={() => speak("Let's go! Ten minutes on the task, and the rest takes care of itself.")}>🔊 Test voice</button>
     </div>
@@ -1208,6 +1301,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
           <p className="hint" style={{ marginTop: 4 }}>Gemini's free tier may use what it gets to improve Google's products, so Coach sends as little as possible.</p>
           <p style={{ margin: '8px 0 4px' }}><Tag ai /> Active project names, task names, wake/sleep times, your chat messages, and your end-of-day wins.</p>
           <p style={{ margin: '8px 0 0' }}><Tag /> Your name, mission, goals, notes, ideas, distraction log and courage progress. Never sent.</p>
+          <p style={{ margin: '8px 0 0' }} className="hint">With the natural voice on, each sentence Coach speaks inside the app goes to Microsoft to be turned into audio.</p>
         </div>
 
         <PushCard api={api} />
