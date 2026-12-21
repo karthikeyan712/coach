@@ -1294,6 +1294,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
   const urls = [
     ['Start (picks one task, starts 10 min)', `/api/start?k=${keyVal}`],
     ['What now? (spoken check-ins)', `/api/now?k=${keyVal}`],
+    ['Hourly voice (plays the voice; silent if no task now)', `/api/hourly?k=${keyVal}`],
     ['Morning briefing', `/api/plan?k=${keyVal}`],
     ['Done (marks current task done)', `/api/done?k=${keyVal}`],
     ["I'm distracted", `/api/distracted?k=${keyVal}`],
