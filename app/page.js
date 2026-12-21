@@ -45,10 +45,10 @@ function pickVoice(voices, name) {
   const en = voices.filter((v) => v.lang?.startsWith('en'));
   return en.find((v) => /premium|enhanced|neural|natural/i.test(v.name)) || en.find((v) => v.lang === 'en-IN') || en[0] || null;
 }
-// Microsoft natural voice (Azure). iPhone only lets a page play sound after a tap,
+// Natural voice (Cloudflare Workers AI, free). iPhone only lets a page play sound after a tap,
 // so the first tap anywhere "unlocks" one audio player that is reused for every line.
 let player = null;
-let azureOff = false; // set when Azure isn't set up or fails, so we stop trying until reload
+let cloudOff = false; // set when the voice service isn't set up or fails, so we stop trying until reload
 let speakId = 0;
 const clips = new Map(); // text -> audio URL, so repeated lines don't use the free quota again
 function silentWav() {
@@ -73,21 +73,21 @@ function stopSpeaking() {
 }
 async function speak(text) {
   if (!text || typeof window === 'undefined') return;
-  const p = { rate: 1, pitch: 1.05, engine: 'azure', ...voicePrefs() };
+  const p = { rate: 1, pitch: 1.05, engine: 'cloud', ...voicePrefs() };
   const id = ++speakId;
   stopSpeaking();
-  if (p.engine === 'azure' && !azureOff) {
+  if (p.engine !== 'device' && !cloudOff) {
     try {
-      const k = `${p.azureVoice || ''}|${p.rate}|${text}`;
+      const k = `${p.cloudVoice || ''}|${text}`;
       let url = clips.get(k);
       if (!url) {
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-coach-key': localStorage.getItem('coachKey') || '' },
-          body: JSON.stringify({ text, voice: p.azureVoice, rate: p.rate }),
+          body: JSON.stringify({ text, voice: p.cloudVoice }),
         });
         if (!res.ok) {
-          if (res.status === 503 || res.status === 401) azureOff = true;
+          if (res.status === 503 || res.status === 401) cloudOff = true;
           throw new Error(`tts ${res.status}`);
         }
         url = URL.createObjectURL(await res.blob());
@@ -96,6 +96,7 @@ async function speak(text) {
       if (id !== speakId) return; // a newer line started meanwhile
       if (!player) { player = new Audio(); player.playsInline = true; }
       player.src = url;
+      player.playbackRate = p.rate || 1; // speed slider: applied on the phone
       await player.play();
       return;
     } catch { if (id !== speakId) return; /* fall back to the phone's voice below */ }
@@ -1159,7 +1160,7 @@ const STYLE_OPTIONS = [
 ];
 const styleKey = (s) => ({ firm: 'sensei', balanced: 'lasso' }[s] || s || 'sensei');
 
-function VoiceSettings() {
+function VoiceSettings({ commit }) {
   const [voices, setVoices] = useState([]);
   const [prefs, setPrefs] = useState({ rate: 1, pitch: 1.05, ...voicePrefs() });
   useEffect(() => {
@@ -1173,25 +1174,33 @@ function VoiceSettings() {
     fetch('/api/tts', { headers: { 'x-coach-key': localStorage.getItem('coachKey') || '' } })
       .then((r) => r.json()).then(setMs).catch(() => setMs({ ready: false, voices: [] }));
   }, []);
-  const update = (p) => { const n = { ...prefs, ...p }; setPrefs(n); localStorage.setItem('coachVoice', JSON.stringify(n)); azureOff = false; };
+  const update = (p) => {
+    const n = { ...prefs, ...p }; setPrefs(n); localStorage.setItem('coachVoice', JSON.stringify(n)); cloudOff = false;
+    // Shortcuts use the same voice, so save it to the server too.
+    if (p.cloudVoice) commit?.({ settings: { cloudVoice: n.cloudVoice } });
+  };
+  const ttsUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/api/tts?k=${typeof window !== 'undefined' ? localStorage.getItem('coachKey') || '' : ''}`;
   const chosen = pickVoice(voices, prefs.name);
-  const engine = prefs.engine || 'azure';
-  const useMs = engine === 'azure';
+  const useMs = (prefs.engine || 'cloud') !== 'device';
   return (
     <div className="card">
       <h2 className="h2">Voice</h2>
       <div className="hintbox">
-        <b>For the spoken reminders (Shortcuts):</b>
+        <b>Same natural voice in your Shortcuts:</b>
         <ol>
-          <li>In Shortcuts, open <b>What Now</b>, tap the arrow <b>▸</b> on <b>Speak Text</b>.</li>
-          <li>Language: <b>English (United States)</b>, then Voice: <b>Zoe (Enhanced)</b>.</li>
-          <li>Do the same in your other shortcuts.</li>
+          <li>In <b>What Now</b>, remove <b>Speak Text</b>. Keep <b>Get Dictionary Value</b> (key <b>say</b>).</li>
+          <li>Add <b>Get Contents of URL</b> with this address. Method <b>POST</b>, Request Body <b>JSON</b>, add a Text field named <b>text</b> and set it to the <b>Dictionary Value</b>.</li>
+          <li>Add <b>Play Sound</b> (it plays the result). Keep <b>Show Notification</b> after it.</li>
+          <li>Do the same in your other shortcuts. They use the voice and speed you pick below.</li>
         </ol>
+        <div><code style={{ wordBreak: 'break-all', fontSize: 12 }}>{ttsUrl}</code></div>
+        <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => navigator.clipboard?.writeText(ttsUrl)}>Copy address</button>
+        <p className="hint" style={{ marginTop: 6 }}>If the natural voice isn't set up yet, keep Speak Text with Voice <b>Zoe (Enhanced)</b> instead. Speed settings only apply inside the app.</p>
       </div>
       <label>Voice inside this app</label>
-      <button className={`choice ${useMs ? 'on' : ''}`} onClick={() => update({ engine: 'azure' })}>
-        <b>Natural voice (Microsoft)</b>
-        <span className="hint">Sounds like a person. Free up to 500,000 characters a month, far more than Coach uses.</span>
+      <button className={`choice ${useMs ? 'on' : ''}`} onClick={() => update({ engine: 'cloud' })}>
+        <b>Natural voice (free, Cloudflare)</b>
+        <span className="hint">Sounds like a person. Free every day, no card needed.</span>
       </button>
       <button className={`choice ${!useMs ? 'on' : ''}`} onClick={() => update({ engine: 'device' })}>
         <b>iPhone basic voice</b>
@@ -1199,14 +1208,14 @@ function VoiceSettings() {
       </button>
 
       {useMs && ms && !ms.ready && (
-        <p className="hint" style={{ color: 'var(--star)' }}>Not set up yet: add AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in Vercel, then redeploy. Until then the iPhone voice is used.</p>
+        <p className="hint" style={{ color: 'var(--star)' }}>Not set up yet: add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Vercel, then redeploy. Until then the iPhone voice is used.</p>
       )}
       {useMs && ms?.ready && (
         <>
-          <select value={prefs.azureVoice || ms.defaultVoice} onChange={(e) => update({ azureVoice: e.target.value })}>
+          <select value={prefs.cloudVoice || ms.defaultVoice} onChange={(e) => update({ cloudVoice: e.target.value })}>
             {ms.voices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
-          <p className="hint"><span className="tag ai">✦ Sent to Microsoft</span> Only the sentence being spoken (for example a task name or a coach reply). Your mission, goals and notes are never spoken, so never sent.</p>
+          <p className="hint"><span className="tag ai">✦ Sent to Cloudflare</span> Only the sentence being spoken (for example a task name or a coach reply). Your mission, goals and notes are never spoken, so never sent.</p>
         </>
       )}
       {!useMs && (
@@ -1301,7 +1310,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
           <p className="hint" style={{ marginTop: 4 }}>Gemini's free tier may use what it gets to improve Google's products, so Coach sends as little as possible.</p>
           <p style={{ margin: '8px 0 4px' }}><Tag ai /> Active project names, task names, wake/sleep times, your chat messages, and your end-of-day wins.</p>
           <p style={{ margin: '8px 0 0' }}><Tag /> Your name, mission, goals, notes, ideas, distraction log and courage progress. Never sent.</p>
-          <p style={{ margin: '8px 0 0' }} className="hint">With the natural voice on, each sentence Coach speaks inside the app goes to Microsoft to be turned into audio.</p>
+          <p style={{ margin: '8px 0 0' }} className="hint">With the natural voice on, each sentence Coach speaks inside the app goes to Cloudflare to be turned into audio.</p>
         </div>
 
         <PushCard api={api} />
@@ -1315,7 +1324,7 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
           ))}
         </div>
 
-        <VoiceSettings />
+        <VoiceSettings commit={commit} />
 
         <div className="card">
           <h2 className="h2">Courage level</h2>

@@ -107,12 +107,11 @@ Nudges: task starting, 10 minutes into a focus and every 30 minutes after, misse
 
 **Lock-screen widget:** install the free Scriptable app, paste `Coach widget for Scriptable.js` into a new script (fill in APP and SECRET), then add a Scriptable widget to the lock screen and pick that script. Shows the task, a live count-up timer while you focus, and what's next.
 
-## Natural voice inside the app (Microsoft Azure, free)
+## Natural voice (free, Cloudflare Workers AI)
 
-1. Sign in at portal.azure.com (a free account; it may ask for a card to verify you, but the F0 tier never charges).
-2. Create a resource → search **Speech** → Create. Region: **Central India**. Pricing tier: **Free F0**.
-3. Open the resource → **Keys and Endpoint**. Copy **KEY 1** and the **Location/Region** (for example `centralindia`).
-4. In Vercel → Settings → Environment Variables add `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`, then redeploy.
-5. In Coach: You → ⚙ Settings → Voice → **Natural voice (Microsoft)**, pick a voice, tap **Test voice**.
+1. Sign up at dash.cloudflare.com (free, email only, no card).
+2. In the left menu open **AI** → **Workers AI** → **Use REST API**. Copy the **Account ID**, then click **Create a Workers AI API Token** and copy the token (shown once).
+3. In Vercel → Settings → Environment Variables add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, then redeploy.
+4. In Coach: You → ⚙ Settings → Voice → **Natural voice**, pick a voice, tap **Test voice**.
 
-If Azure isn't set up or fails, Coach falls back to the iPhone voice by itself. Shortcuts still use the Siri voice; this only changes the voice inside the app.
+Free allowance: 10,000 "neurons" a day. The Aura voices use about 7,000 characters a day of that; **Melo** uses almost nothing. If the limit is hit, Coach falls back to the iPhone voice until tomorrow. Shortcuts can use the same voice (see the Voice card in Settings).
