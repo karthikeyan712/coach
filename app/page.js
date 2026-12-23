@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
 import { LINES, HEAT, AUDIT, TIPS, clean, fromBook, isJoke, mixed } from '@/lib/lines';
+import { STAGES, APPROACHES, HER, BLANK, apAt, fearChange, approachScript } from '@/lib/approach';
 import { STEPS, SIGNS, POCKET, DICE, SEALED, stepOf, rollDice, newMystery, funProgress, funLine, LENGTHS, WORKED, WEEK_TARGET, bestThing, COACH_VOICES, coachScript, COACH_BACK } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
 
@@ -432,6 +433,7 @@ export default function App() {
       if (typeof patch.playStep === 'number') st.playStep = patch.playStep;
       if (patch.audit) st.audit = { ...st.audit, ...patch.audit };
       if (patch.chatLog) st.chatLog = patch.chatLog;
+      if (patch.approach) st.approach = patch.approach;
       if (patch.favs) st.favs = patch.favs;
       if ('mystery' in patch) st.mystery = patch.mystery;
       if (patch.courageLog) st.courageLog = patch.courageLog;
@@ -1278,8 +1280,10 @@ const ICONS = {
 };
 const Ico = ({ n, s = 26 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
 function Screen({ title, side, onBack, children, fill }) {
+  const box = useRef(null);
+  useEffect(() => { box.current?.scrollTo(0, 0); }, [title]); // a new screen always starts at the top
   return (
-    <div className="pscreen"><div className={`pscreen-in ${fill ? 'fill' : ''}`}>
+    <div className="pscreen" ref={box}><div className={`pscreen-in ${fill ? 'fill' : ''}`}>
       <div className="phead"><button onClick={onBack} aria-label="Back"><Ico n="back" s={24} /></button><h1>{title}</h1>{side}</div>
       {children}
     </div></div>
@@ -1292,10 +1296,13 @@ function PlayTab(props) {
   const [scr, setScr] = useState(() => { const x = playOpen; playOpen = ''; return x; });
   const back = () => setScr('');
   const n = weekChats(state, today);
+  const ap = apAt(state);
   const best = bestThing(state.chatLog);
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
+  if (scr === 'approach') return <ApproachScreen {...props} onBack={back} />;
+  if (scr === 'blank') return <BlankScreen onBack={back} />;
   if (scr === 'log') return <LogScreen {...props} onBack={back} onSaved={back} />;
   if (scr === 'lines') return <LineScreen key="l" {...props} title="What do I say?" sets={TALK_SETS} onBack={back} />;
   if (scr === 'dark') return <LineScreen key="d" {...props} title="After dark" dark sets={[['', HEAT]]} onBack={back} />;
@@ -1307,12 +1314,17 @@ function PlayTab(props) {
     <div className="phub">
       <div className="row-between"><h1 className="h1">Play</h1><button className={`pmode ${playing ? 'on' : ''}`} onClick={() => setFun(!playing)}>Play mode {playing ? 'on' : 'off'}</button></div>
       {!playing && <p className="sub" style={{ margin: '-6px 0 0' }}>{prog.earned ? 'You earned your fun today.' : prog.must ? `${prog.must} must-do${prog.must > 1 ? 's' : ''} left, then the evening is yours.` : `${Math.min(3, prog.done)} of 3 tasks done, then the evening is yours.`}</p>}
-      <div className="pcount">
-        <div><b>{n}</b><span>of {WEEK_TARGET} chats this week</span></div>
-        <i><u style={{ width: `${Math.min(100, (n / WEEK_TARGET) * 100)}%` }} /></i>
-        <div className="row-between"><span>{best ? <>Works best for you: <strong>{best.name.toLowerCase()}</strong></> : 'Every hello counts, with anyone.'}</span><button onClick={() => setScr('log')}>+ Log a chat</button></div>
+      <button className="pap" onClick={() => setScr('approach')}>
+        <span className="pf"><span>{ap < APPROACHES.length ? `Approach ${ap + 1} of ${APPROACHES.length}` : 'All 30 done'}</span><span>{STAGES[(APPROACHES[ap] || APPROACHES[29]).stage][0]}</span></span>
+        <b>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</b>
+        <i className="pbarline"><u style={{ width: `${(ap / APPROACHES.length) * 100}%` }} /></i>
+        <span className="pgoin">{ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
+      </button>
+      <div className="ptwo">
+        <button className="phelp" onClick={() => setScr('blank')}><Ico n="chat" /><b>My mind went blank</b></button>
+        <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
       </div>
-      <button className="pgo" onClick={() => setScr('out')}><Ico n="ear" s={40} /><span><b>I'm outside. Coach me.</b><em>Earphones in, one step at a time</em></span></button>
+      <div className="pcount slim"><span><b>{n}</b> of {WEEK_TARGET} chats this week{best && <em>Works best: {best.name.toLowerCase()}</em>}</span><button onClick={() => setScr('log')}>+ Log a chat</button></div>
       <div className="pgrid">
         <Tile id="lines" icon="chat" name="What do I say?" sub="Lines and jokes" />
         <Tile id="learn" icon="book" name="Today's chapter" sub={`${at + 1} of ${STEPS.length} · ${m.name}`} />
@@ -1321,6 +1333,133 @@ function PlayTab(props) {
       </div>
       <button className="pdark" onClick={() => setScr('dark')}>After dark<Ico n="lock" s={20} /></button>
     </div>
+  );
+}
+
+// ---- The 30 approaches: one new skill each time.
+function ApproachScreen(props) {
+  const { state, today, tick, commit, setToast, onBack } = props;
+  const at = apAt(state);
+  const log = state.approach?.log || [];
+  const [n, setN] = useState(at < APPROACHES.length ? at : -1); // -1 = the list
+  const [mode, setMode] = useState(''); // '' | ear | did | small | won
+  const [k, setK] = useState(0);
+  const a = APPROACHES[n];
+  const open = (i) => { setN(i); setMode(''); setK(0); };
+  if (!a) {
+    const fc = fearChange(log);
+    const went = log.filter((e) => e.did).length;
+    return (
+      <Screen title="My 30 approaches" onBack={at < APPROACHES.length ? () => open(at) : onBack}>
+        <div className="pcard pad">
+          <h2 className="h2">{at} of {APPROACHES.length} passed</h2>
+          <i className="pbarline"><u style={{ width: `${(at / APPROACHES.length) * 100}%` }} /></i>
+          <p className="psum">{went ? `You went up to someone ${went} time${went > 1 ? 's' : ''} here.` : 'Your first one is only "hi".'}{fc ? ` Your fear was ${fc.first} of 5 at the start. In the last three it was ${fc.last}.` : ''}</p>
+        </div>
+        {STAGES.map(([name, can], si) => {
+          const list = APPROACHES.map((x, i) => [x, i]).filter(([x]) => x.stage === si);
+          const full = list.every(([, i]) => i < at);
+          return (
+            <div key={name}><h2 className="h2">{name}{full && ' ✓'}</h2><p className="psub">{can}</p>
+              {list.map(([x, i]) => { const last = [...log].reverse().find((e) => e.n === i && e.did); return (
+                <button key={x.name} className={`chap ${i === at ? 'on' : ''}`} onClick={() => open(i)}><i>{i < at ? '✓' : i + 1}</i><span>{x.name}<em>{last?.note ? `"${last.note}"` : i < at ? `You can ${x.skill}` : x.goal}</em></span></button>); })}
+            </div>);
+        })}
+      </Screen>
+    );
+  }
+  if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={() => setMode('did')} />;
+  if (mode === 'blank') return <BlankScreen onBack={() => setMode('')} />;
+  if (mode === 'did') return <ApproachLog a={a} onBack={() => setMode('')} onSave={(e) => {
+    const line = e.note.trim();
+    const nx = n === at && e.passed ? at + 1 : at;
+    commit({
+      approach: { at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: e.passed, her: e.her, fear: e.fear, worked: e.worked, note: line }] },
+      chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: e.worked, note: line }],
+      courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
+      ...(line && !(state.favs || []).includes(line) ? { favs: [line, ...(state.favs || [])] } : {}),
+    });
+    if (e.passed) setMode('won'); else { setMode(''); setToast('Saved. You went, and that counts. Same one again.'); }
+  }} />;
+  if (mode === 'won') {
+    const nx = APPROACHES[n + 1];
+    const stageDone = !nx || nx.stage !== a.stage;
+    return (
+      <Screen title={`Approach ${n + 1} done`} onBack={onBack} fill>
+        <div className="pcoach"><span>{stageDone ? `Level complete: ${STAGES[a.stage][0]}` : 'New skill'}</span><b>Now you can {a.skill}.</b>
+          <p>{stageDone ? `${STAGES[a.stage][1]}. ` : ''}{nx ? '' : 'That was all 30. You are not the same man who started with "hi".'}</p></div>
+        {nx && <div className="ppractice"><b>Next: approach {n + 2}</b>{nx.name}. {nx.goal}</div>}
+        <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>Go to the next one</button>}<button className="pbtn" onClick={onBack}>Enough for now</button></div>
+      </Screen>
+    );
+  }
+  const small = mode === 'small';
+  return (
+    <Screen title={`Approach ${n + 1} of ${APPROACHES.length}`} side={<button className="plink" onClick={() => setN(-1)}>All 30</button>} onBack={onBack}>
+      <div><p className="pstage">{STAGES[a.stage][0]} · {a.who}</p><h2 className="ptitle">{a.name}</h2></div>
+      <div className="ppractice"><b>{small ? 'A smaller one' : 'Your goal'}</b>{small ? a.small : a.goal}{!small && <em>You win when: {a.win}</em>}</div>
+      <button className="pline small" onClick={() => setK((k + 1) % a.say.length)}>
+        <span className="pf"><span className="pk">Say this</span><span>{k + 1} of {a.say.length}</span></span>
+        <span className="pl" key={`${n}${k}`}>{a.say[k]}</span>
+        <span className="pnext">Another line <Ico n="next" s={20} /></span>
+      </button>
+      <div className="pcard pad papinfo">
+        <div><b className="c-blue">{n < 3 ? 'When they answer' : 'When she answers'}</b><p>{a.then}</p></div>
+        <div><b className="c-gold">Focus on</b><p>{a.focus}</p></div>
+        <div><b className="c-green">Good sign</b><p>{a.go}</p></div>
+        <div><b className="c-red">Ease off</b><p>{a.ease}</p></div>
+        <div><b className="c-pink">If you go blank</b><p>{a.stuck}</p></div>
+      </div>
+      <div className="popts"><button className="pbtn" onClick={() => setMode('blank')}>I went blank</button><button className="pbtn" onClick={() => setMode('ear')}><Ico n="ear" s={22} />Coach me</button></div>
+      {n > at && <button className="plink" onClick={() => { commit({ approach: { at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
+      <div className="papbar"><button className="pbtn line" onClick={() => { setMode('small'); window.scrollTo(0, 0); document.querySelector('.pscreen')?.scrollTo({ top: 0, behavior: 'smooth' }); }}>I froze</button><button className="pbtn gold" onClick={() => setMode('did')}>I did it</button></div>
+    </Screen>
+  );
+}
+function ApproachLog({ a, onBack, onSave }) {
+  const [passed, setPassed] = useState(null);
+  const [her, setHer] = useState('');
+  const [fear, setFear] = useState(0);
+  const [worked, setWorked] = useState('');
+  const [note, setNote] = useState('');
+  const Opt = ({ on, set, children }) => <button className={`popt ${on ? 'on' : ''}`} aria-pressed={on} onClick={set}>{children}</button>;
+  return (
+    <Screen title="How did it go?" onBack={onBack} fill>
+      <div className="ppractice"><b>You win when</b>{a.win}</div>
+      <div className="popts"><Opt on={passed === true} set={() => setPassed(true)}>Yes, I did that</Opt><Opt on={passed === false} set={() => setPassed(false)}>Almost</Opt></div>
+      <h2 className="pq">How was she? <em>Doesn't change your win</em></h2>
+      <div className="popts three">{HER.map(([id, l]) => <Opt key={id} on={her === id} set={() => setHer(id)}>{l}</Opt>)}</div>
+      <h2 className="pq">How scared were you?</h2>
+      <FearPick value={fear} onPick={setFear} />
+      <h2 className="pq">What worked? <em>Optional</em></h2>
+      <div className="ppills">{WORKED.filter((w) => w[0] !== 'none').map(([id, l]) => <button key={id} className={worked === id ? 'on' : ''} onClick={() => setWorked(worked === id ? '' : id)}>{l}</button>)}</div>
+      <Field value={note} onChange={setNote} placeholder="A line that worked (optional)" />
+      <div style={{ flex: 1, minHeight: 8 }} />
+      <button className="pbtn gold tall" disabled={passed === null || !her || !fear} onClick={() => onSave({ passed, her, fear, worked, note })}>Save</button>
+    </Screen>
+  );
+}
+
+// ---- My mind went blank: what is happening -> what to say.
+function BlankScreen({ onBack }) {
+  const [id, setId] = useState('');
+  const [n, setN] = useState(0);
+  const b = BLANK.find((x) => x[0] === id);
+  if (!b) return (
+    <Screen title="What's happening?" onBack={onBack}>
+      <div className="popts">{BLANK.map(([i, name]) => <button key={i} className="popt tall" onClick={() => { setId(i); setN(0); }}>{name}</button>)}</div>
+      <div className="ppractice"><b>No phone? Remember this</b>Look, guess, ask. Say what you see, guess something from it, then ask her.</div>
+    </Screen>
+  );
+  return (
+    <Screen title={b[1]} onBack={() => setId('')} fill>
+      <button className="pline" onClick={() => setN((n + 1) % b[3].length)}>
+        <span className="pf"><span className="pk">Say this</span><span>{n + 1} of {b[3].length}</span></span>
+        <span className="pl" key={n}>{b[3][n]}</span>
+        <span className="pnext">Another line <Ico n="next" s={20} /></span>
+      </button>
+      <div className="ppractice"><b>How</b>{b[2]}</div>
+    </Screen>
   );
 }
 
@@ -1423,7 +1562,7 @@ async function coachClip(text, voice) {
 const PLACES = [['cafe', 'Café, gym or work space'], ['street', 'Street, shop or bookstore'], ['bar', 'Bar, club or party']];
 const oneOf = (l) => l[Math.floor(Math.random() * l.length)];
 function GoOut(props) {
-  const { onBack } = props;
+  const { onBack, ap, onDid } = props; // ap: coach one approach instead of the 4 rounds
   const [place, setPlace] = useState('');
   const [round, setRound] = useState(0);
   const [script, setScript] = useState(null); // { name, steps }
@@ -1471,6 +1610,12 @@ function GoOut(props) {
     if (end) setPhase(end);
   }
   function start(r, p = place) {
+    if (ap) {
+      const s = approachScript(ap);
+      setScript(s); setPhase('talk');
+      navigator.wakeLock?.request('screen').then((w) => { wake.current = w; }).catch(() => {});
+      return play(s.steps);
+    }
     const cat = r >= 3 ? 'direct' : r === 2 ? 'turn' : p;
     const pool = LINES.find((g) => g[0] === cat)[2].filter((l) => !isJoke(l)).map(clean);
     const line = oneOf(pool), backup = oneOf(pool.filter((l) => l !== line));
@@ -1499,9 +1644,9 @@ function GoOut(props) {
 
   if (phase === 'pick') {
     return (
-      <Screen title="Where are you?" onBack={onBack} fill>
+      <Screen title={ap ? 'Earphones in' : 'Where are you?'} onBack={onBack} fill>
         <p className="psum" style={{ margin: 0 }}>Put your earphones in. I'll take you from a deep breath to a hello, one step at a time.</p>
-        <div className="pstack">{PLACES.map(([id, l]) => <button key={id} className="pbtn tall" onClick={() => { setPlace(id); start(0, id); }}>{l}</button>)}</div>
+        <div className="pstack">{ap ? <button className="pbtn gold tall" onClick={() => start(0)}>Start: {ap.name}</button> : PLACES.map(([id, l]) => <button key={id} className="pbtn tall" onClick={() => { setPlace(id); start(0, id); }}>{l}</button>)}</div>
         <div style={{ flex: 1 }} />
         <label style={{ margin: 0 }}>Coach's voice</label>
         <select value={voice} onChange={(e) => { setVoice(e.target.value); try { localStorage.setItem('coachEar', e.target.value); } catch {} }}>{COACH_VOICES.map(([id, l]) => <option key={id} value={id}>{l}</option>)}</select>
@@ -1511,16 +1656,16 @@ function GoOut(props) {
   }
   if (phase === 'log') return <LogScreen {...props} onBack={() => setPhase('go')} onSaved={() => start(Math.min(3, round + 1))} />;
   const st = script.steps[Math.min(i, script.steps.length - 1)];
-  const big = phase === 'froze' ? 'Ask the next person what time it is.' : st.line || st.say;
+  const big = phase === 'froze' ? (ap ? ap.small : 'Ask the next person what time it is.') : st.line || st.say;
   return (
-    <Screen title={script.name} side={<span className="pside">Round {round + 1} of 4</span>} onBack={() => { cancel(); setPhase('pick'); }} fill>
+    <Screen title={script.name} side={<span className="pside">{ap ? `Approach ${APPROACHES.indexOf(ap) + 1}` : `Round ${round + 1} of 4`}</span>} onBack={() => { cancel(); setPhase('pick'); }} fill>
       <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : st.line ? 'Your line' : 'Listen'}</span><b>{big}</b><p>{phase === 'talk' ? (st.line && st.say !== st.line && !st.say.includes(st.line) ? st.say : '') : 'Earphones out. Phone in your pocket. Go.'}</p></div>
       <div className="popts three"><button className="pbtn" onClick={() => { setPhase('talk'); play(script.steps, i); }}>Repeat</button><button className="pbtn" onClick={pause}>{paused ? 'Continue' : 'Pause'}</button><button className="pbtn blue" onClick={() => jump(1)}>Next</button></div>
       <div className="pstack">
-        <button className="pbtn gold tall" onClick={() => { play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); setPhase('log'); }}>I did it</button>
-        <button className="pbtn line" onClick={() => { setPhase('froze'); play([{ say: COACH_BACK.froze[0], wait: 0 }], 0, ''); }}>I froze, give me a smaller one</button>
+        <button className="pbtn gold tall" onClick={() => { play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); if (ap) onDid(); else setPhase('log'); }}>I did it</button>
+        <button className="pbtn line" onClick={() => { setPhase('froze'); play([{ say: ap ? `That is okay. Smaller one. ${ap.small} Three. Two. One. Go.` : COACH_BACK.froze[0], wait: 0 }], 0, ''); }}>I froze, give me a smaller one</button>
       </div>
-      <button className="plink" onClick={() => { cancel(); const p = clean(oneOf(LINES.find((g) => g[0] === place)[2].filter((l) => !isJoke(l)))); setScript({ ...script, steps: [{ say: p, line: p, wait: 0 }] }); setI(0); setPhase('talk'); play([{ say: p, wait: 0 }]); }}>Give me another line</button>
+      <button className="plink" onClick={() => { cancel(); const p = ap ? oneOf(ap.say) : clean(oneOf(LINES.find((g) => g[0] === place)[2].filter((l) => !isJoke(l)))); setScript({ ...script, steps: [{ say: p, line: p, wait: 0 }] }); setI(0); setPhase('talk'); play([{ say: p, wait: 0 }]); }}>Give me another line</button>
     </Screen>
   );
 }
