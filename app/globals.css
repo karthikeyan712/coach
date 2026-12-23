@@ -296,3 +296,17 @@ label { display: block; font-size: 14px; font-weight: 600; color: var(--t1); mar
 .signs .g { color: var(--good); }
 .signs .b { color: var(--bad); }
 .link:disabled { opacity: 0.35; }
+.sumline { margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: #d5d9e2; }
+.lines { margin: 14px 0; }
+.lines button { display: block; width: 100%; text-align: left; font-size: 15px; font-weight: 600; line-height: 1.4; padding: 10px 12px; margin-bottom: 6px; border-radius: 12px; background: rgba(0, 0, 0, 0.28); }
+.practice { border-left: 3px solid var(--star); padding: 4px 0 4px 12px; font-size: 16px; font-weight: 600; line-height: 1.45; }
+.pillrow { display: flex; gap: 6px; overflow-x: auto; margin: 10px -16px 0; padding: 0 16px 4px; scrollbar-width: none; }
+.pillrow::-webkit-scrollbar { display: none; }
+.pillrow .pill { flex: none; white-space: nowrap; }
+.linelist { margin-top: 10px; }
+.linelist div { display: flex; gap: 8px; align-items: flex-start; border-top: 1px solid var(--line2); padding: 10px 0; }
+.linelist div button:last-child { text-align: left; flex: 1; font-size: 15px; line-height: 1.45; padding: 0; }
+.linelist em { display: block; font-style: normal; font-size: 12px; color: var(--t3); }
+.linelist .star { color: var(--star); }
+.pocket div { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line2); font-size: 14px; }
+.pocket b { width: 96px; flex: none; color: var(--star); }

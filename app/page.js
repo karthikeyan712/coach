@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
-import { PATH, STEPS, LINES, HEAT, HEAT_NAMES, SIGNS, DICE, SEALED, stepOf, chapterStart, rollDice, newMystery, funProgress, funLine } from '@/lib/play';
+import { LINES, HEAT, AUDIT, clean, fromBook } from '@/lib/lines';
+import { STEPS, SIGNS, POCKET, DICE, SEALED, stepOf, rollDice, newMystery, funProgress, funLine } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
 
 const TZ = 'Asia/Kolkata';
@@ -428,6 +429,8 @@ export default function App() {
       if (patch.settings) st.settings = { ...st.settings, ...patch.settings };
       if (patch.profile) st.profile = { ...st.profile, ...patch.profile };
       if (typeof patch.playStep === 'number') st.playStep = patch.playStep;
+      if (patch.audit) st.audit = { ...st.audit, ...patch.audit };
+      if (patch.favs) st.favs = patch.favs;
       if ('mystery' in patch) st.mystery = patch.mystery;
       if (patch.courageLog) st.courageLog = patch.courageLog;
       return { ...x, state: st };
@@ -1292,7 +1295,7 @@ function PathCard({ state, today, dayOf, tick, commit, say, line, setToast }) {
       ...(mini || last ? {} : { playStep: at + 1 }),
     });
     setStep('');
-    const text = d.before && after && d.before > after ? `You expected ${d.before}, it was ${after}. Remember that.` : mini ? 'Good. Now the real one is easier.' : 'Done. Next step is open.';
+    const text = d.before && after && d.before > after ? `You expected ${d.before}, it was ${after}. Remember that.` : mini ? 'Good. Now the real one is easier.' : 'Done. The next chapter is open.';
     setToast(text); say(`${line('done')} ${text}`);
   }
   function froze() {
@@ -1315,7 +1318,7 @@ function PathCard({ state, today, dayOf, tick, commit, say, line, setToast }) {
         <>
           <span className="hero-k">GO. PHONE IN POCKET.</span>
           <h2 className="hero-title">{m.say && !mini ? `"${m.say}"` : mini ? m.small : m.text}</h2>
-          <p className="hero-detail">{m.tip}</p>
+          <p className="hero-detail">{m.say && !mini ? m.text : 'Two minutes. That is all.'}</p>
           <button className="btn gold start" onClick={() => setStep('after')}>I did it</button>
           <button className="btn gold-ghost" style={{ width: '100%', marginTop: 8 }} onClick={froze}>I froze. Give me a smaller one</button>
           <p className="hint">Awkward or a "no" still counts as done.</p>
@@ -1328,11 +1331,13 @@ function PathCard({ state, today, dayOf, tick, commit, say, line, setToast }) {
         </>
       ) : (
         <>
-          <div className="hero-top"><span className="hero-k">STEP {at + 1} OF {STEPS.length} · {m.chapter.toUpperCase()}</span><button className="speak" aria-label="Read it out" onClick={() => read(`${mini ? m.small : m.text} ${m.say && !mini ? `Say: ${m.say}` : ''}`)}>🔊</button></div>
+          <div className="hero-top"><span className="hero-k">STEP {at + 1} OF {STEPS.length}</span><button className="speak" aria-label="Read it out" onClick={() => read(`${m.name}. ${m.sum.join(' ')} Your practice: ${mini ? m.small : m.text}`)}>🔊</button></div>
           {d.done > 0 && <p className="okmsg" style={{ margin: '12px 0 0' }}>{d.done} done today ✓ This one can wait till tomorrow.</p>}
-          <h2 className="hero-title">{mini ? m.small : m.text}</h2>
-          {!mini && m.say && <p className="hero-detail"><span>Say:</span> "{m.say}"</p>}
-          {!mini && <p className="hint">{m.tip}</p>}
+          <h2 className="hero-title" style={{ marginBottom: 2 }}>{m.name}</h2>
+          <p className="hint" style={{ margin: '0 0 10px' }}>{m.src}</p>
+          {m.sum.map((x) => <p key={x} className="sumline">{x}</p>)}
+          {m.lines.length > 0 && <div className="lines"><p className="lbl" style={{ margin: '0 0 6px' }}>Lines to use</p>{m.lines.map((x) => <button key={x} onClick={() => speakPrivate(x)}>"{x}"</button>)}</div>}
+          <div className="practice"><p className="lbl" style={{ margin: '0 0 4px', color: 'var(--star)' }}>{mini ? 'Smaller practice' : 'Practice'}</p>{mini ? m.small : m.text}</div>
           <button className="btn gold start" onClick={() => (m.home ? did() : setStep('before'))}>{m.home ? 'Done ✓' : "I'm going now"}</button>
           {!m.home && (
             <>
@@ -1355,7 +1360,6 @@ function PlayTab(props) {
   const day = dayOf(today);
   const log = state.courageLog || [];
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
-  const here = stepOf(state).ci;
   const [map, setMap] = useState(false);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   const both = log.filter((e) => e.did && e.before && e.after);
@@ -1378,20 +1382,21 @@ function PlayTab(props) {
           {week.map((d) => { const e = log.filter((x) => x.date === d); const ok = e.some((x) => x.did); return <div key={d} className={ok ? 'yes' : e.length ? 'half' : ''}><i>{ok ? '✓' : ''}</i><span>{DAY_NAMES[wday(d)][0]}</span></div>; })}
         </div>
         <p style={{ margin: '12px 0 0' }}><b>{total}</b> social thing{total === 1 ? '' : 's'} done.{both.length >= 3 ? <> You expect fear of <b>{avg('before')}</b>, it turns out <b>{avg('after')}</b>.</> : null}</p>
-        <button className="link" onClick={() => setMap(!map)}>{map ? 'Hide the path' : 'See the whole path'}</button>
-        {map && PATH.map((c, ci) => (
-          <button key={c.name} className={`chap ${ci === here ? 'on' : ''}`} onClick={() => { commit({ playStep: chapterStart(ci), days: [{ ...day, dare: { done: day.dare?.done || 0 } }] }); setToast(`Now at: ${c.name}`); }}>
-            <i>{ci < here ? '✓' : ci + 1}</i><span>{c.name}<em>{c.steps.length} steps</em></span>
+        <button className="link" onClick={() => setMap(!map)}>{map ? 'Hide chapters' : `See all ${STEPS.length} chapters`}</button>
+        {map && STEPS.map((c, ci) => (
+          <button key={c.name} className={`chap ${ci === at ? 'on' : ''}`} onClick={() => { commit({ playStep: ci, days: [{ ...day, dare: { done: day.dare?.done || 0 } }] }); setToast(`Now at: ${c.name}`); }}>
+            <i>{ci < at ? '✓' : ci + 1}</i><span>{c.name}<em>{c.src}</em></span>
           </button>
         ))}
       </div>
 
+      <TalkCard state={state} commit={commit} />
+      <HeatCard state={state} commit={commit} />
+      <SignsCard />
+      <StoriesCard state={state} commit={commit} setToast={setToast} />
       <DiceCard day={day} patch={(p) => patchDay(today, p)} setToast={setToast} />
       <SealedCard {...props} day={day} />
       <MysteryCard state={state} today={today} tick={tick} commit={commit} />
-      <TalkCard />
-      <HeatCard />
-      <SignsCard />
     </>
   );
 }
@@ -1482,44 +1487,87 @@ function MysteryCard({ state, today, tick, commit }) {
   );
 }
 
-function TalkCard() {
-  const [k, setK] = useState('start');
+// One moment, one line at a time, or the whole list. Starred lines come first.
+function LineBox({ groups, state, commit }) {
+  const favs = state.favs || [];
+  const all = groups.flatMap((g) => g[2]);
+  const mine = favs.filter((f) => all.some((l) => clean(l) === f));
+  const tabs = [...(mine.length ? [['fav', '★ My best', mine]] : []), ...groups];
+  const [k, setK] = useState(groups[0][0]);
   const [n, setN] = useState(0);
-  const list = LINES.find((x) => x[0] === k)[2];
-  const t = list[n % list.length];
+  const [list, setList] = useState(false);
+  const cur = tabs.find((t) => t[0] === k) || tabs[0];
+  const rank = (x) => { const f = favs.indexOf(clean(x)); return f < 0 ? 999 : f; };
+  const lines = [...cur[2]].sort((a, b) => rank(a) - rank(b));
+  const l = lines[n % lines.length];
+  const star = (x) => { const c = clean(x); commit({ favs: favs.includes(c) ? favs.filter((f) => f !== c) : [c, ...favs] }); if (!favs.includes(c)) setN(0); };
+  return (
+    <>
+      <select value={cur[0]} aria-label="Moment" onChange={(e) => { setK(e.target.value); setN(0); }} style={{ marginTop: 10 }}>
+        {tabs.map(([id, name, ls]) => <option key={id} value={id}>{name} ({ls.length})</option>)}
+      </select>
+      <div className="pillrow">{tabs.map(([id, name]) => <button key={id} className={`pill ${cur[0] === id ? 'gold' : ''}`} onClick={() => { setK(id); setN(0); }}>{name}</button>)}</div>
+      {list ? (
+        <div className="linelist">{lines.map((x) => <div key={x}><button className="star" onClick={() => star(x)} aria-label="Works for me">{favs.includes(clean(x)) ? '★' : '☆'}</button><button onClick={() => speakPrivate(clean(x))}>{clean(x)}{fromBook(x) && <em>from your book</em>}</button></div>)}</div>
+      ) : (
+        <>
+          <p className="quote">"{clean(l)}"</p>
+          {fromBook(l) && <p className="hint" style={{ marginTop: -8 }}>From your book</p>}
+          <div className="row nowrap"><button className="btn ghost sm" onClick={() => speakPrivate(clean(l))}>🔊 Hear</button><button className="btn ghost sm" onClick={() => star(l)}>{favs.includes(clean(l)) ? '★ Saved' : '☆ Works'}</button><button className="btn gold-soft sm" onClick={() => setN((n + 1) % lines.length)}>Next line</button></div>
+        </>
+      )}
+      <button className="link" onClick={() => setList(!list)}>{list ? 'One at a time' : `See all ${lines.length} lines`}</button>
+    </>
+  );
+}
+function TalkCard({ state, commit }) {
   return (
     <div className="card">
       <h2 className="h2">What do I say?</h2>
-      <p className="hint" style={{ marginTop: 4 }}>Pick the moment. Use your own words if they come.</p>
-      <div className="row" style={{ marginTop: 8 }}>{LINES.map(([id, l]) => <button key={id} className={`pill ${k === id ? 'gold' : ''}`} onClick={() => { setK(id); setN(0); }}>{l}</button>)}</div>
-      <p className="quote">"{t}"</p>
-      <div className="row"><button className="btn ghost" onClick={() => speakPrivate(t)}>🔊 Hear it</button><button className="btn gold-soft" onClick={() => setN(n + 1)}>Another one</button></div>
+      <p className="hint" style={{ marginTop: 4 }}>Pick the moment you're in. Star the ones that work, they move to the top.</p>
+      <LineBox groups={LINES} state={state} commit={commit} />
     </div>
   );
 }
 
 // Sensual talk. Closed by default, read only by the phone's own voice.
-function HeatCard() {
+function HeatCard({ state, commit }) {
   const [open, setOpen] = useState(false);
-  const [k, setK] = useState(0);
-  const [n, setN] = useState(0);
-  const t = HEAT[k][n % HEAT[k].length];
   return (
     <div className="card heat">
       <button className="row-between plain" onClick={() => setOpen(!open)}><h2 className="h2">After dark</h2><span className="chev">{open ? '▾' : '🔒'}</span></button>
       {open && (
         <>
-          <p className="hint">For someone who is already flirting back. Low voice, slow, close.</p>
-          <div className="row" style={{ marginTop: 8 }}>{HEAT_NAMES.map((l, i) => <button key={l} className={`pill ${k === i ? 'gold' : ''}`} onClick={() => { setK(i); setN(0); }}>{l}</button>)}</div>
-          <p className="quote">"{t}"</p>
-          <div className="row"><button className="btn ghost" onClick={() => speakPrivate(t)}>🔊 Hear it</button><button className="btn gold-soft" onClick={() => setN(n + 1)}>Another one</button></div>
-          <p className="hint">Say one, then wait. If she answers with more, go on. If she goes quiet, slow down and ask. <Tag /></p>
+          <p className="hint">For a woman who is already flirting back. Low voice, slow, close.</p>
+          <LineBox groups={HEAT} state={state} commit={commit} />
+          <p className="hint">Say one, then wait. If she answers with more, go on. If she goes quiet, use "If she slows down". <Tag /></p>
         </>
       )}
     </div>
   );
 }
+// Self-audit from the handbook: your own stories, ready when you go blank.
+function StoriesCard({ state, commit, setToast }) {
+  const a = state.audit || {};
+  const [open, setOpen] = useState(false);
+  const [i, setI] = useState(-1);
+  const [text, setText] = useState('');
+  const done = AUDIT.filter((_, k) => a[k]?.trim()).length;
+  return (
+    <div className="card">
+      <button className="row-between plain" onClick={() => setOpen(!open)}><h2 className="h2">My stories <span className="h2-sub">· {done} of {AUDIT.length}</span></h2><span className="chev">{open ? '▾' : '›'}</span></button>
+      <p className="hint" style={{ marginBottom: 0 }}>Your own material, from chapter 9. Nothing beats real stories when you go blank.</p>
+      {open && <><p style={{ margin: '10px 0 0' }}><Tag /></p>{AUDIT.map((q, k) => (
+        <div key={q} className="task">
+          <button className="plain" style={{ textAlign: 'left', padding: 0, width: '100%' }} onClick={() => { setI(i === k ? -1 : k); setText(a[k] || ''); }}><b style={{ fontSize: 15 }}>{a[k] ? '✓ ' : ''}{q}</b>{a[k] && i !== k && <div className="de" style={{ fontSize: 14 }}>{a[k]}</div>}</button>
+          {i === k && <div style={{ marginTop: 8 }}><Field area value={text} onChange={setText} placeholder="Say it like you would tell a friend" /><button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => { commit({ audit: { [k]: text.trim() } }); setI(-1); setToast('Saved. That one is ready to tell.'); }}>Save</button></div>}
+        </div>
+      ))}</>}
+    </div>
+  );
+}
 function SignsCard() {
+  const [more, setMore] = useState(false);
   return (
     <div className="card">
       <h2 className="h2">Is she into it?</h2>
@@ -1528,6 +1576,8 @@ function SignsCard() {
         <div><b className="b">Ease off</b><ul>{SIGNS.stop.map((x) => <li key={x}>{x}</li>)}</ul></div>
       </div>
       <p className="hint" style={{ marginBottom: 0 }}>Signs are only hints. Before a kiss, or anything more, ask. A clear yes is the sexy part.</p>
+      <button className="link" onClick={() => setMore(!more)}>{more ? 'Hide' : 'Questions to ask myself, moment by moment'}</button>
+      {more && <div className="pocket">{POCKET.map(([a, b]) => <div key={a}><b>{a}</b><span>{b}</span></div>)}</div>}
     </div>
   );
 }

@@ -27,6 +27,8 @@ export async function PUT(req) {
   if (Array.isArray(patch.ideas)) state.ideas = patch.ideas;
   if (Array.isArray(patch.courageLog)) state.courageLog = patch.courageLog;
   if (typeof patch.playStep === 'number') state.playStep = Math.max(0, patch.playStep);
+  if (patch.audit) state.audit = { ...state.audit, ...patch.audit };
+  if (Array.isArray(patch.favs)) state.favs = patch.favs;
   if ('mystery' in patch) state.mystery = patch.mystery;
   for (const d of [patch.day, ...(patch.days || [])]) {
     if (d?.date) state.days[d.date] = { ...(state.days[d.date] || {}), ...d };
