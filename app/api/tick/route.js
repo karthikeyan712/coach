@@ -1,6 +1,7 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
 import { stepOf, funProgress, funLine } from '@/lib/play';
+import { PLAY, isPlayBlock, doneToday, playPush } from '@/lib/approach';
 import { styleLine } from '@/lib/styles';
 import { styleKey, isAsleep, now, toMin, materialize, closeFocus, pickTask, nice12 } from '@/lib/coach';
 import { MAX_TASK } from '@/lib/goals';
@@ -39,7 +40,7 @@ export async function GET(req) {
   const playing = !!day.fun?.on; // Play mode: task banners are off
 
   // 2. A planned task is starting now (cron runs every 5 min, so look back 6).
-  for (const b of playing ? [] : day.blocks || []) {
+  for (const b of playing ? [] : (day.blocks || []).filter((x) => !isPlayBlock(x))) {
     const s = toMin(b.start);
     if (!b.done && !b.skipped && s <= n.mins && n.mins - s < 6 && !(f && f.id === b.id)) {
       once(`start:${b.id}`, { title: `${b.important ? '★ ' : ''}Now: ${b.title}`, body: `${nice12(b.start)} – ${nice12(b.end)}. ${b.detail ? `Start with: ${b.detail}.` : styleLine(style, 'push')}` });
@@ -48,6 +49,16 @@ export async function GET(req) {
     if (b.important && !b.done && e <= n.mins && n.mins - e < 6) {
       once(`missed:${b.id}`, { title: `★ Missed must-do: ${b.title}`, body: 'Still do it today. Even 10 minutes counts.' });
     }
+  }
+
+  // 2b. Play time and reading time: these come in Play mode too.
+  for (const b of f ? [] : (day.blocks || []).filter((x) => isPlayBlock(x) && !x.done && !x.skipped)) {
+    const at = (m) => n.mins >= m && n.mins - m < 6;
+    if (b.routineId === PLAY) {
+      if (doneToday(state, n.date)) continue;
+      if (at(toMin(b.start))) once('play', { ...playPush(state), url: '/?tab=play&open=approach' });
+      if (at(toMin(b.end))) once('play2', { title: 'Not yet? Ten minutes is enough', body: 'Shoes on, one hello, back home. Tap for your line.', url: '/?tab=play&open=approach' });
+    } else if (at(toMin(b.start))) once('read', { title: 'Read for tomorrow, 5 minutes', body: 'So you know what to say on your next approach.', url: '/?tab=play&open=read' });
   }
 
   // 3. Urge check and end of a planned break.
@@ -66,15 +77,15 @@ export async function GET(req) {
     once('nostart', { title: 'Nothing started yet today', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
   }
 
-  // 5. The dare: at the time you picked (or 5 PM), then one "did you do it?".
+  // 5. A chapter's practice: only if you set a reminder for it. Then one "did you do it?".
   const step = stepOf(state);
   const d = day.dare || {};
   const url = '/?tab=play';
   if (d.goAt) {
     const since = Date.now() - d.goAt;
     if (since >= 20 * 60000 && since < 60 * 60000) once(`cgo:${d.goAt}`, { title: 'So? How did it go?', body: 'Did it or froze, both are fine. Tap to log it.', url });
-  } else if (!d.done && (d.at || !step.home)) {
-    const at = d.at ? toMin(d.at) : 17 * 60;
+  } else if (!d.done && d.at) {
+    const at = toMin(d.at);
     if (n.mins >= at && n.mins - at < 30) once(`dare:${at}`, step.private ? { title: 'Your next step is ready', body: styleLine(style, 'courage'), url } : { title: `Dare time: ${step.text}`, body: step.say ? `Say: ${step.say}` : styleLine(style, 'courage'), url });
   }
 

@@ -475,18 +475,13 @@ button:active:not(:disabled) { transform: scale(0.96); filter: brightness(1.18);
 .phub .ptile { gap: 10px; }
 
 /* Before, during, stuck */
-.pthree { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.pthree .phelp { min-height: 104px; padding: 12px; justify-content: flex-start; gap: 10px; }
-.pthree .phelp b { font-size: 14px; }
-.phelp.go { background: #12291f; color: var(--green); border-color: #23503a; }
 .pcount.slim .pweek { background: none; text-align: left; padding: 0; height: auto; min-height: 44px; flex: 1; color: var(--t2); font-weight: 400; font-size: 15px; }
 .pweek b { font-size: 20px; color: var(--t1); }
-.ptwoline { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; }
-.ptwoline em { font-style: normal; font-weight: 400; font-size: 13px; color: var(--t2); }
-.pcoach .pbigp { font-size: 19px; color: #d5d9e2; }
 .prow.still span { font-weight: 500; color: #d5d9e2; } .prow.still b { text-align: right; color: var(--t1); }
 .prow.still:first-child { border-top: 0; }
 .ptw { font-size: 18px; color: var(--gold); }
 .pdate { display: flex; flex-direction: column; gap: 14px; padding: 0 0 18px; }
 .papinfo .psay { color: #fff; font-weight: 600; font-size: 18px; -webkit-user-select: text; user-select: text; }
 .pcard.psealed .h2 { display: block; }
+.pwhen { font-size: 15px; font-weight: 600; color: #f3e2b8; margin-top: -4px; }
+.playchip { margin-top: 6px; min-height: 36px; padding: 6px 12px; border-radius: 10px; background: #33182a; color: #ffb0d6; font-size: 14px; font-weight: 600; text-align: left; }

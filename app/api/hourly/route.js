@@ -1,31 +1,29 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { stepOf } from '@/lib/play';
-import { styleLine } from '@/lib/styles';
-import { styleKey, spokenNow, now, locate, isQuiet, materialize, toMin } from '@/lib/coach';
+import { PLAY, doneToday, playSay } from '@/lib/approach';
+import { spokenNow, now, locate, isQuiet, materialize, toMin, workDay, playNow } from '@/lib/coach';
 import { silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
 
 // What should the hourly check say right now? Empty text = stay silent.
 //  - a task is on now, or a focus session is running -> the usual "right now" line
 //  - 3:00-3:30 PM and nothing started today -> a nudge to start
-//  - 5:00-5:30 PM and today's dare is open -> the dare
+//  - Play time or reading time is on -> your next approach, or "read"
 //  - 6-11 PM, all tasks finished for the day, no review yet -> "day's done, do your review"
 function hourlyText(state, n) {
   if (isQuiet(state)) return '';
-  const day = state.days[n.date];
-  // Play mode: no task talk. Only the dare, between 4 and 10 PM.
-  const step = stepOf(state);
-  const open = !day?.dare?.done && !step.home;
-  const dareText = `${styleLine(styleKey(state.profile), 'courage', { seed: n.mins / 30 })} ${step.private ? 'Open Play for your next step.' : `Your dare: ${step.text}`}`;
-  const dareTime = (a, b) => open && n.mins >= a && n.mins < b;
-  if (day?.fun?.on) return dareTime(16 * 60, 22 * 60) ? dareText : '';
+  const full = state.days[n.date], day = workDay(full), pb = playNow(full, n.mins);
+  // Play mode: no task talk. Your approach at Play time and once more an hour later, then quiet: you may be talking to her.
+  if (day?.fun?.on) {
+    const p = (full.blocks || []).find((b) => b.routineId === PLAY && !b.skipped);
+    return p && !p.done && !doneToday(state, n.date) && n.mins >= toMin(p.start) && n.mins < toMin(p.start) + 120 ? playSay(state, n.date) : '';
+  }
+  if (pb && !(pb.routineId === PLAY && doneToday(state, n.date))) return spokenNow(state);
   const { current, last } = locate(day, n.mins);
   if (day?.focus || (current && !current.done)) return spokenNow(state);
   if (!(day?.started > 0) && !day?.blocks?.some((b) => b.done) && n.mins >= 15 * 60 && n.mins < 15 * 60 + 30) {
     return `It's three o'clock and you haven't started anything today. Open Coach, tap Start, and do ten minutes. That's all.`;
   }
-  if (dareTime(17 * 60, 17 * 60 + 30)) return dareText;
   if ((day?.blocks || []).length && last && n.mins >= toMin(last.end) && n.mins >= 18 * 60 && n.mins < 23 * 60 && !day.review) return spokenNow(state);
   return '';
 }
