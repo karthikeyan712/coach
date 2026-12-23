@@ -346,6 +346,7 @@ export default function App() {
   useEffect(() => { setKey(localStorage.getItem('coachKey') || ''); }, []);
   useEffect(() => { const t = setInterval(() => setTick(clock()), 10000); return () => clearInterval(t); }, []);
   useEffect(() => { window.speechSynthesis?.getVoices(); }, []);
+  useEffect(() => { const f = () => {}; document.addEventListener('touchstart', f, { passive: true }); return () => document.removeEventListener('touchstart', f); }, []); // iPhone shows the button press only when the page listens for touches
   useEffect(() => {
     const u = () => unlockAudio();
     window.addEventListener('pointerdown', u, { once: true });
@@ -1301,7 +1302,7 @@ function PlayTab(props) {
   if (scr === 'learn') return <LearnScreen {...props} onBack={back} />;
   if (scr === 'tips') return <TipsScreen onBack={back} />;
   if (scr === 'fun') return <FunScreen {...props} onBack={back} />;
-  const Tile = ({ id, icon, name, sub }) => <button className="ptile" onClick={() => setScr(id)}><Ico n={icon} /><span><b>{name}</b><em>{sub}</em></span></button>;
+  const Tile = ({ id, icon, name, sub }) => <button className={`ptile t-${id}`} onClick={() => setScr(id)}><Ico n={icon} /><span><b>{name}</b><em>{sub}</em></span></button>;
   return (
     <div className="phub">
       <div className="row-between"><h1 className="h1">Play</h1><button className={`pmode ${playing ? 'on' : ''}`} onClick={() => setFun(!playing)}>Play mode {playing ? 'on' : 'off'}</button></div>
@@ -1383,12 +1384,12 @@ function LineScreen({ state, commit, title, sets, dark, onBack }) {
         <div className="linelist">{lines.map((x) => <div key={x}><button className="star" aria-label="Works for me" onClick={() => star(x)}>{isFav(x) ? '★' : '☆'}</button><button onClick={() => speakPrivate(clean(x))}>{clean(x)}{(isJoke(x) || fromBook(x)) && <em>{kind(x)}</em>}</button></div>)}</div>
       ) : (
         <button className={`pline ${dark ? 'dark' : ''}`} onClick={() => setN((n + 1) % Math.max(1, lines.length))}>
-          <span className="pk">{l && kind(l)}</span>
-          <span className="pl">{l ? clean(l) : 'Star the lines that work and they wait for you here.'}</span>
-          <span className="pf"><span>Tap for the next one</span><span>{lines.length ? (n % lines.length) + 1 : 0} of {lines.length}</span></span>
+          <span className="pf"><span className={`pk ${l && isJoke(l) ? 'joke' : ''}`}>{(l && kind(l)) || (k === 'fav' ? 'My best' : catName(g[1]))}</span><span>{lines.length ? (n % lines.length) + 1 : 0} of {lines.length}</span></span>
+          <span className="pl" key={`${k}${n}`}>{l ? clean(l) : 'Star the lines that work and they wait for you here.'}</span>
+          <span className="pnext">Next line <Ico n="next" s={20} /></span>
         </button>
       )}
-      {all ? <button className="pbtn pbar" onClick={() => setAll(false)}>One by one</button> : <div className="popts three"><button className="pbtn" onClick={() => speakPrivate(clean(l))}>Hear it</button><button className="pbtn soft" disabled={!l} onClick={() => star(l)}>{l && isFav(l) ? '★ Saved' : 'It works'}</button><button className="pbtn" onClick={() => setAll(true)}>See all</button></div>}
+      {all ? <button className="pbtn pbar" onClick={() => setAll(false)}>One by one</button> : <div className="popts three"><button className="pbtn" onClick={() => speakPrivate(clean(l))}>Hear it</button><button className={`pbtn works ${l && isFav(l) ? 'on' : ''}`} disabled={!l} onClick={() => star(l)}>{l && isFav(l) ? '★ Saved' : 'It works'}</button><button className="pbtn" onClick={() => setAll(true)}>See all</button></div>}
       {dark && <p className="hint" style={{ margin: 0 }}>Say one, then wait. If she goes quiet, open "If she slows down". Private, never sent anywhere.</p>}
     </Screen>
   );
@@ -1514,7 +1515,7 @@ function GoOut(props) {
   return (
     <Screen title={script.name} side={<span className="pside">Round {round + 1} of 4</span>} onBack={() => { cancel(); setPhase('pick'); }} fill>
       <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : st.line ? 'Your line' : 'Listen'}</span><b>{big}</b><p>{phase === 'talk' ? (st.line && st.say !== st.line && !st.say.includes(st.line) ? st.say : '') : 'Earphones out. Phone in your pocket. Go.'}</p></div>
-      <div className="popts three"><button className="pbtn" onClick={() => { setPhase('talk'); play(script.steps, i); }}>Repeat</button><button className="pbtn" onClick={pause}>{paused ? 'Continue' : 'Pause'}</button><button className="pbtn" onClick={() => jump(1)}>Next</button></div>
+      <div className="popts three"><button className="pbtn" onClick={() => { setPhase('talk'); play(script.steps, i); }}>Repeat</button><button className="pbtn" onClick={pause}>{paused ? 'Continue' : 'Pause'}</button><button className="pbtn blue" onClick={() => jump(1)}>Next</button></div>
       <div className="pstack">
         <button className="pbtn gold tall" onClick={() => { play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); setPhase('log'); }}>I did it</button>
         <button className="pbtn line" onClick={() => { setPhase('froze'); play([{ say: COACH_BACK.froze[0], wait: 0 }], 0, ''); }}>I froze, give me a smaller one</button>

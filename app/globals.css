@@ -400,3 +400,49 @@ label { display: block; font-size: 14px; font-weight: 600; color: var(--t1); mar
 .psealed em { display: block; font-style: normal; font-size: 15px; color: var(--t2); margin-top: 4px; }
 .penv { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .penv i { aspect-ratio: 1; border-radius: 14px; background: #241c0e; color: var(--star); display: grid; place-items: center; }
+
+/* Play colours: gold = headings and the main action, blue = next, green = works / saved, white = the words to say */
+.pscreen, .phub { --gold: #ffd37a; --blue: #8b9cff; --green: #5fdca3; }
+.phub .h1, .phead h1, .pscreen .h2, .ptitle, .pq { color: var(--gold); }
+.phead > button:first-child { background: #1c2029; border-radius: 14px; margin-left: 0; color: var(--gold); }
+.phead { gap: 12px; }
+.phead h1 { font-size: 22px; }
+.phead .plink { white-space: nowrap; }
+.plink { background: #1c2029; border-radius: 12px; padding: 0 14px; }
+.plines span, .pcoach span, .pscreen label { color: var(--blue); font-weight: 600; }
+.pside { color: var(--blue); font-weight: 600; }
+.ptile { border: 1px solid #262b35; }
+.ptile svg { width: 44px; height: 44px; padding: 9px; border-radius: 14px; }
+.t-lines svg { background: #1f2550; color: #aab6ff; } .t-learn svg { background: #2b2614; color: var(--gold); }
+.t-tips svg { background: #12291f; color: var(--green); } .t-fun svg { background: #33182a; color: #ff9fce; }
+.ptile { min-height: 136px; }
+.pcount button { background: #1f2550; color: #c5ceff; }
+.pk { min-height: 0; padding: 6px 12px; border-radius: 10px; background: #1f2550; color: #c5ceff; font-size: 13px; }
+.pk.joke { background: #33182a; color: #ffb0d6; }
+.pline.dark .pk { background: #45192a; color: #ffb3bf; }
+.pf { align-items: center; }
+.pnext { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; border-radius: 18px; background: var(--blue); color: #0b0d1a; font-size: 17px; font-weight: 700; }
+.pline.dark .pnext { background: #ff8fa3; color: #2a0a12; }
+.pline { padding: 20px; }
+.pline .pl { padding: 0 4px; animation: lineIn 0.22s ease-out; }
+@keyframes lineIn { from { opacity: 0.25; transform: translateX(18px); } }
+.pbtn { border: 1px solid #343a49; }
+.pbtn.gold { border-color: transparent; }
+.pbtn.blue { background: var(--blue); color: #0b0d1a; border-color: transparent; }
+.pbtn.works { background: #12291f; border-color: #23503a; color: var(--green); }
+.pbtn.works.on { background: var(--green); color: #06261a; }
+.pbtn.line { border-color: #6b5320; }
+.ppills button { border: 1px solid #2a2f3a; }
+.ppills button.on { background: var(--gold); color: #2a1f05; border-color: transparent; }
+.plines button { border: 1px solid #2a2f3a; }
+
+/* Press feel, everywhere in the app */
+button { transition: transform 0.12s ease, filter 0.12s ease; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+button:active:not(:disabled) { transform: scale(0.96); filter: brightness(1.18); }
+.pbtn, .pgo, .btn.primary, .btn.gold { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.22); }
+.pbtn.line { box-shadow: none; }
+.pbtn:active:not(:disabled), .pgo:active, .btn.primary:active, .btn.gold:active { box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3); }
+.pline:active:not(:disabled) { transform: none; filter: none; }
+.pline:active .pnext { transform: scale(0.97); filter: brightness(1.15); }
+.pline .pnext { transition: transform 0.12s ease; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.2); }
+@media (prefers-reduced-motion: reduce) { .pline .pl { animation: none; } button, .pline .pnext { transition: none; } }
