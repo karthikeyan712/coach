@@ -1,6 +1,9 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, toMin, materialize, focusMinutes, closeFocus, pickTask, nice12 } from '@/lib/coach';
+import { missionOf } from '@/lib/courage';
+import { styleLine } from '@/lib/styles';
+import { styleKey, isAsleep, now, toMin, materialize, closeFocus, pickTask, nice12 } from '@/lib/coach';
+import { MAX_TASK } from '@/lib/goals';
 import { sendPush, pushReady } from '@/lib/push';
 export const dynamic = 'force-dynamic';
 
@@ -14,28 +17,27 @@ export async function GET(req) {
   materialize(state, n.date);
   const day = state.days[n.date];
   const log = (state.pushLog = Object.fromEntries(Object.entries(state.pushLog || {}).filter(([k]) => k.slice(0, 10) >= prevDate(n.date))));
+  const f0 = day.focus;
   const out = [];
   const once = (key, msg) => { const k = `${n.date}:${key}`; if (!log[k]) { log[k] = Date.now(); out.push({ tag: key, ...msg }); } };
 
-  // 1. Focus session: 10-minute mark, then every 30 minutes; stop the clock at 3 hours.
+  const style = styleKey(state.profile);
+
+  // 0. Asleep: nothing at all, not even must-dos, until you open the app.
+  if (isAsleep(state)) return Response.json({ ok: true, sent: 0, asleep: true });
+
+  // 1. Focus session: no interruptions. The timer stops by itself after 1 hour.
   const f = day.focus;
-  if (f) {
-    const m = focusMinutes(f);
-    if (m >= 180) {
-      closeFocus(day);
-      once(`fend:${f.startedAt}`, { title: 'Timer stopped at 3 hours', body: `${f.title}: 3 hours logged. Take a break. Tap Start for the next thing.` });
-    } else if (m >= 30) {
-      once(`f30:${f.startedAt}:${Math.floor(m / 30)}`, { title: `${m} min on ${f.title}`, body: 'Still going? Great. If you stopped, open Coach and tap Done for now so the minutes are logged.' });
-    } else if (m >= 10) {
-      once(`f10:${f.startedAt}`, { title: '10 minutes done ✓', body: `Keep going on ${f.title}. I'm counting. Tap Finished in Coach when you're done.` });
-    }
+  if (f && Date.now() - f.startedAt >= MAX_TASK * 60000) {
+    closeFocus(day);
+    once(`fend:${f.startedAt}`, { title: '1 hour done ✓ Timer stopped', body: `${f.title}: 1 hour logged. Finished it? Tick it off in Coach. Then take a break.` });
   }
 
   // 2. A planned task is starting now (cron runs every 5 min, so look back 6).
   for (const b of day.blocks || []) {
     const s = toMin(b.start);
     if (!b.done && !b.skipped && s <= n.mins && n.mins - s < 6 && !(f && f.id === b.id)) {
-      once(`start:${b.id}`, { title: `${b.important ? '★ ' : ''}Now: ${b.title}`, body: `${nice12(b.start)} – ${nice12(b.end)}. ${b.detail ? `Start with: ${b.detail}.` : 'Open Coach and tap Start. Just 10 minutes.'}` });
+      once(`start:${b.id}`, { title: `${b.important ? '★ ' : ''}Now: ${b.title}`, body: `${nice12(b.start)} – ${nice12(b.end)}. ${b.detail ? `Start with: ${b.detail}.` : styleLine(style, 'push')}` });
     }
     const e = toMin(b.end);
     if (b.important && !b.done && e <= n.mins && n.mins - e < 6) {
@@ -52,16 +54,41 @@ export async function GET(req) {
     once(`break:${day.breakUntil}`, { title: "Break's over", body: t ? `Back to: ${t.title}. Ten minutes.` : 'Back to it. Open Coach and tap Start.' });
   }
 
-  // 4. Nothing started by late morning.
-  if (!(day.started > 0) && !f && n.mins >= 11 * 60 && n.mins < 11 * 60 + 30) {
+  // 4. Nothing started: 11 AM, or 90 minutes after you woke up if that's later.
+  const nudge = Math.max(11 * 60, day.wokeAt ? toMin(day.wokeAt) + 90 : 0);
+  if (!(day.started > 0) && !f && n.mins >= nudge && n.mins < nudge + 30) {
     const t = pickTask(state, n.date, n.mins);
-    once('nostart', { title: "Nothing started yet today", body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
+    once('nostart', { title: 'Nothing started yet today', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
   }
 
-  let sent = 0;
-  for (const m of out) sent += await sendPush(state, m);
-  await saveState(state);
-  return Response.json({ ok: true, sent, nudges: out.map((m) => m.title) });
+  // 5. Courage: at the time you picked (or 5 PM), then one "did you do it?".
+  const c = day.courage?.[0];
+  if (c && !c.done && !c.froze) {
+    const m = missionOf(c, state.courageLevel);
+    const at = c.at ? toMin(c.at) : 17 * 60;
+    if (c.goAt) {
+      const since = Date.now() - c.goAt;
+      if (since >= 15 * 60000 && since < 60 * 60000) once(`cgo:${c.goAt}`, { title: 'So? Did you do it?', body: 'Did it or froze, both are fine. Tap to log it.', url: '/?tab=courage' });
+    } else if (n.mins >= at && n.mins - at < 30) {
+      once(`courage:${at}`, { title: `Courage time: ${m.text}`, body: m.say ? `Say: ${m.say}` : styleLine(style, 'courage'), url: '/?tab=courage' });
+    } else if (c.at && n.mins - at >= 45 && n.mins - at < 75) {
+      once(`courage2:${at}`, { title: 'Did you do your courage rep?', body: 'Not yet? There is still time today. Two minutes.', url: '/?tab=courage' });
+    }
+  }
+  return finish();
+
+  async function finish() {
+    if (!out.length) return Response.json({ ok: true, sent: 0, nudges: [] }); // nothing changed, nothing to save
+    let sent = 0;
+    for (const m of out) sent += await sendPush(state, m);
+    // Load again before saving, so a plan or a tick you made meanwhile isn't overwritten.
+    const fresh = await loadState();
+    fresh.pushLog = log;
+    fresh.push = state.push;
+    if (f0 && !day.focus && fresh.days[n.date]?.focus?.startedAt === f0.startedAt) closeFocus(fresh.days[n.date]);
+    await saveState(fresh);
+    return Response.json({ ok: true, sent, nudges: out.map((m) => m.title) });
+  }
 }
 
 function prevDate(d) { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); }

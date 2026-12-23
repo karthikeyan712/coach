@@ -12,10 +12,7 @@ export async function POST(req) {
   const day = state.days[n.date] || { date: n.date, blocks: [] };
   const say = await review(state, input);
   for (const b of day.blocks || []) {
-    if (b.important && !b.done && !state.inbox.some((t) => t.text === b.title && !t.done)) state.inbox.push({ id: uid(), text: b.title, step: b.detail || '', important: true, done: false, skips: (b.skips || 0) + 1, created: Date.now() });
-  }
-  for (const b of day.bigThree || []) {
-    if (!b.done && !state.inbox.some((t) => t.text === b.text && !t.done)) state.inbox.push({ id: uid(), text: b.text, done: false, created: Date.now() });
+    if (b.important && !b.done && !b.goalTaskId && !b.routineId && !state.inbox.some((t) => t.text === b.title && !t.done)) state.inbox.push({ id: uid(), text: b.title, step: b.detail || '', important: true, done: false, skips: (b.skips || 0) + 1, created: Date.now() });
   }
   day.review = { ...input, say, at: n.hm };
   state.days[n.date] = day;

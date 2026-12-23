@@ -1,16 +1,20 @@
 'use client';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
+import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
+import { COURAGE, missionOf } from '@/lib/courage';
+import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
 
 const TZ = 'Asia/Kolkata';
 const uid = () => Math.random().toString(36).slice(2, 9);
-const toMin = (hm) => { const [h, m] = (hm || '0:0').split(':').map(Number); return h * 60 + m; };
+// A day runs 4 AM to 4 AM, so 1 AM still belongs to the day before (same rule as the server).
 const fromMin = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 function clock() {
   const f = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
   const p = Object.fromEntries(f.formatToParts(new Date()).map((x) => [x.type, x.value]));
   const h = p.hour === '24' ? '00' : p.hour;
-  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${h}:${p.minute}`, mins: +h * 60 + +p.minute };
+  const real = `${p.year}-${p.month}-${p.day}`, mins = +h * 60 + +p.minute, late = mins < DAY_START;
+  return { date: late ? addDays(real, -1) : real, hm: `${h}:${p.minute}`, mins: late ? mins + 1440 : mins };
 }
 function addDays(date, n) { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 const wday = (date) => new Date(date + 'T12:00:00Z').getUTCDay();
@@ -60,7 +64,12 @@ function silentWav() {
   for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 }
+// Follow the iPhone's silent slider. "ambient" sound is muted by the slider; the default for a page playing audio is not.
+function followSlider(on = true) {
+  try { if (navigator.audioSession) navigator.audioSession.type = on ? 'ambient' : 'auto'; } catch {}
+}
 function unlockAudio() {
+  followSlider();
   if (player || typeof Audio === 'undefined') return;
   player = new Audio();
   player.playsInline = true;
@@ -95,6 +104,7 @@ async function speak(text) {
       }
       if (id !== speakId) return; // a newer line started meanwhile
       if (!player) { player = new Audio(); player.playsInline = true; }
+      followSlider();
       player.src = url;
       player.playbackRate = p.rate || 1; // speed slider: applied on the phone
       await player.play();
@@ -129,8 +139,9 @@ function Mic({ value, onChange, onMsg }) {
     base.current = value ? value.trim() + ' ' : '';
     r.onresult = (e) => { let t = ''; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; onChange(base.current + t); };
     r.onerror = (e) => { setOn(false); onMsg(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? `Microphone is blocked for this app. ${hint}` : `Voice didn't work. ${hint}`); };
-    r.onend = () => setOn(false);
+    r.onend = () => { setOn(false); followSlider(); };
     rec.current = r;
+    followSlider(false); // the mic needs the normal sound mode
     try { r.start(); setOn(true); onMsg(''); } catch { onMsg(hint); }
   }
   return (
@@ -195,7 +206,7 @@ function pickTask(state, day, date, mins) {
     || null;
 }
 // Focus runs until you stop it. Minutes are capped at 3 hours in case you forget.
-const focusMins = (f, at = Date.now()) => Math.max(0, Math.min(180, Math.round((at - f.startedAt) / 60000)));
+const focusMins = (f, at = Date.now()) => Math.max(0, Math.min(MAX_TASK, Math.round((at - f.startedAt) / 60000)));
 function closeFocusDay(d) {
   const f = d.focus;
   if (!f) return d;
@@ -322,9 +333,10 @@ export default function App() {
   const [tick, setTick] = useState(clock());
   const [voice, setVoice] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [showTomorrow, setShowTomorrow] = useState(false);
+  const [showTomorrow, setShowTomorrow] = useState(null); // null = open by itself in the evening
   const [rescue, setRescue] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(''); // text, or { text, undo }
+  const [morning, setMorning] = useState(null); // what the server logged when you opened the app after sleeping
   const lastSpoken = useRef('');
   const wake = useRef(null);
 
@@ -338,7 +350,7 @@ export default function App() {
     return () => { window.removeEventListener('pointerdown', u); window.removeEventListener('keydown', u); };
   }, []);
   useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); }, []);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3500); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), toast.undo ? 6000 : 3500); return () => clearTimeout(t); }, [toast]);
 
   const api = useCallback(async (path, opts = {}) => {
     const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'x-coach-key': key || '', ...(opts.headers || {}) } });
@@ -352,14 +364,24 @@ export default function App() {
     try { setData(await api('/api/state')); setErr(''); } catch (e) { setErr(e.message); }
   }, [api]);
 
-  useEffect(() => { if (key) load(); }, [key, load]);
+  // Opening the app: if you were asleep (or it's the first open this morning) the server logs your wake-up time.
+  const opened = useCallback(async () => {
+    try { const r = await api('/api/sleep', { method: 'POST', body: JSON.stringify({ action: 'open' }) }); if (r.woke) setMorning(r); } catch {}
+    load();
+  }, [api, load]);
+  useEffect(() => {
+    if (!key) return;
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t) { setTab(t); window.history.replaceState(null, '', '/'); }
+    opened();
+  }, [key, opened]);
   useEffect(() => {
     if (!key) return;
     const t = setInterval(load, 60000);
-    const v = () => document.visibilityState === 'visible' && load();
+    const v = () => document.visibilityState === 'visible' && opened();
     document.addEventListener('visibilitychange', v);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); };
-  }, [key, load]);
+  }, [key, load, opened]);
 
   const state = data?.state;
   const today = tick.date;
@@ -367,14 +389,17 @@ export default function App() {
   const dayOf = (date) => ({ ...emptyDay(date), ...(state?.days?.[date] || {}) });
   const todayBlocks = sortBlocks(state?.days?.[today]?.blocks);
   const current = todayBlocks.find((b) => toMin(b.start) <= tick.mins && tick.mins < toMin(b.end));
-  const silent = silentOn(state?.settings);
+  const asleep = !!state?.sleeping?.at; // everything off until you open the app after sleeping
+  const silent = asleep || silentOn(state?.settings);
+  const coach = styleKey(state?.profile?.style, today); // today's coach
+  const line = (kind, t) => styleLine(coach, kind, { t });
   const say = (t) => { if (!silent) speak(t); };
 
   useEffect(() => {
     if (!voice || !current || silent) return;
     if (lastSpoken.current === current.id) return;
     lastSpoken.current = current.id;
-    speak(`It's ${nice(tick.hm)}. Time for ${current.title}. ${current.detail || ''}`);
+    speak(`It's ${nice(tick.hm)}. ${line('open', current.title)} ${current.detail ? `Start with: ${current.detail}.` : ''}`);
   }, [voice, current, tick.hm, silent]);
 
   async function toggleVoice() {
@@ -394,10 +419,14 @@ export default function App() {
       if (patch.days) { st.days = { ...st.days }; for (const d of patch.days) st.days[d.date] = d; }
       if (patch.routines) st.routines = patch.routines;
       if (patch.inbox) st.inbox = patch.inbox;
+      if (patch.goals) st.goals = patch.goals;
+      if (patch.goalTasks) st.goalTasks = patch.goalTasks;
+      if (patch.days || patch.goalTasks) st.goalTasks = syncGoalTasks(st.goalTasks, st.days);
       if (patch.ideas) st.ideas = patch.ideas;
       if (patch.settings) st.settings = { ...st.settings, ...patch.settings };
       if (patch.profile) st.profile = { ...st.profile, ...patch.profile };
       if (typeof patch.courageLevel === 'number') st.courageLevel = Math.min(10, Math.max(1, patch.courageLevel));
+      if (patch.courageLog) st.courageLog = patch.courageLog;
       if (typeof patch.courageTries === 'number') st.courageTries = patch.courageTries;
       return { ...x, state: st };
     });
@@ -407,6 +436,36 @@ export default function App() {
   const patchDay = (date, p) => commit({ days: [{ ...dayOf(date), ...p }] });
   const setBlock = (date, id, p) => { const d = dayOf(date); commit({ days: [{ ...d, blocks: d.blocks.map((b) => (b.id === id ? { ...b, ...p } : b)) }] }); };
   const setInbox = (id, p) => commit({ inbox: state.inbox.map((t) => (t.id === id ? { ...t, ...p } : t)) });
+  // Ticking the box = finished. Undo stays on screen for a few seconds.
+  const tickBlock = (date, b) => {
+    setBlock(date, b.id, { done: !b.done });
+    if (!b.done) setToast({ text: `Finished: ${b.title}`, undo: () => setBlock(date, b.id, { done: false }) });
+  };
+  // Goal tasks: tick one from the list, or drop it into the next free slot of a day.
+  const tickGoalTask = (t) => {
+    const b = todayBlocks.find((x) => x.goalTaskId === t.id && !x.done);
+    if (b) return tickBlock(today, b);
+    const before = state.goalTasks;
+    commit({ goalTasks: before.map((x) => (x.id !== t.id ? x : t.perWeek ? { ...x, doneBy: `list:${today}`, doneDates: [...(x.doneDates || []), today] } : { ...x, done: true, doneBy: 'list' })) });
+    setToast({ text: `Finished: ${t.text}`, undo: () => commit({ goalTasks: before }) });
+  };
+  const addGoalTask = (t, date) => {
+    const d = dayOf(date);
+    const from = date === today ? Math.ceil((tick.mins + 5) / 15) * 15 : 10 * 60;
+    const goalText = t.goalText || (state.goals || []).find((g) => g.id === t.goalId)?.text;
+    const { placed } = fitBlocks(d.blocks, [goalBlock({ ...t, goalText }, uid(), from)], from, 27 * 60);
+    if (!placed.length) return setToast('No free slot left on that day.');
+    commit({ days: [{ ...d, blocks: sortBlocks([...d.blocks, ...placed]) }] });
+    setToast(`Added to ${date === today ? 'today' : 'tomorrow'} at ${nice(placed[0].start)}`);
+  };
+  const sleepCall = async (action, extra = {}) => {
+    try {
+      const r = await api('/api/sleep', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
+      if (r.woke) setMorning(r);
+      await load();
+      return r;
+    } catch (e) { setErr(e.message); }
+  };
   const removeBlock = (date, b) => {
     const d = dayOf(date);
     commit({ days: [{ ...d, blocks: d.blocks.filter((x) => x.id !== b.id), skipRoutines: b.routineId ? [...(d.skipRoutines || []), b.routineId] : d.skipRoutines || [] }] });
@@ -505,11 +564,13 @@ export default function App() {
 
   const tDay = dayOf(today);
   const focus = tDay.focus;
-  const shared = { state, today, tomorrow, dayOf, tick, current, setBlock, setInbox, setTask, dropTask, removeBlock, editBlock, openNew, editRoutine, commit, patchDay, api, load, setErr, setTab, startTask, setRescue, say, setToast };
+  const shared = { state, today, tomorrow, dayOf, tick, current, setBlock, setInbox, setTask, dropTask, removeBlock, editBlock, openNew, editRoutine, commit, patchDay, api, load, setErr, setTab, startTask, setRescue, say, setToast, line, coach, tickBlock, sleepCall, tickGoalTask, addGoalTask };
 
   return (
     <>
-      {focus ? (
+      {asleep && !morning ? (
+        <SleepScreen at={state.sleeping.at} sleepCall={sleepCall} />
+      ) : focus ? (
         <FocusScreen {...shared} focus={focus} endFocus={endFocus} />
       ) : rescue ? (
         <RescueScreen {...shared} onClose={() => setRescue(false)} />
@@ -517,15 +578,17 @@ export default function App() {
         <>
           <div className="wrap">
             {err && <p className="err" onClick={() => setErr('')}>{err} ✕</p>}
+            {tab === 'now' && morning && <MorningCard m={morning} onClose={() => setMorning(null)} />}
             {tab === 'now' && <NowTab {...shared} />}
             {tab === 'plan' && <PlanTab {...shared} {...{ setEditing, showTomorrow, setShowTomorrow }} />}
-            {tab === 'coach' && <CoachTab {...shared} goTomorrow={() => { setShowTomorrow(true); setTab('plan'); }} />}
-            {tab === 'you' && <YouTab {...shared} keyVal={key} ladder={data.ladder || []} {...{ voice, toggleVoice }} />}
+            {tab === 'courage' && <CourageTab {...shared} />}
+            {tab === 'review' && <ReviewView {...shared} goTomorrow={() => { setShowTomorrow(true); setTab('plan'); }} onBack={() => setTab('now')} />}
+            {tab === 'you' && <YouTab {...shared} keyVal={key} {...{ voice, toggleVoice }} />}
           </div>
           <nav className="tabs">
             {[['now', 'Now', <><circle key="a" cx="12" cy="12" r="9" /><circle key="b" cx="12" cy="12" r="3" /></>],
               ['plan', 'Plan', <path key="a" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />],
-              ['coach', 'Coach', <path key="a" d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />],
+              ['courage', 'Courage', <path key="a" d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 1.5-2 .5-6 2-9.5z" />],
               ['you', 'You', <><circle key="a" cx="12" cy="8" r="4" /><path key="b" d="M4 21a8 8 0 0 1 16 0" /></>]].map(([id, l, icon]) => (
               <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{icon}</svg>{l}
@@ -535,7 +598,7 @@ export default function App() {
         </>
       )}
       {editing && <TaskEditor key={editing.block.id || 'new'} editing={editing} onSave={saveEdit} onDelete={deleteEdit} onClose={() => setEditing(null)} />}
-      {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
+      {toast && <div className="toast" onClick={() => setToast('')}><span>{toast.text || toast}</span>{toast.undo && <button className="undo" onClick={() => { toast.undo(); setToast(''); }}>{toast.label || 'Undo'}</button>}</div>}
     </>
   );
 }
@@ -564,7 +627,7 @@ function SilentSwitch({ settings, commit }) {
 }
 
 // ---------- NOW ----------
-function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast }) {
+function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall }) {
   const day = dayOf(today);
   const blocks = sortBlocks(day.blocks);
   const [smaller, setSmaller] = useState(null);
@@ -582,9 +645,6 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   const finished = blocks.filter((b) => b.done).length + (day.extraDone || 0);
   const onBreak = day.breakUntil && day.breakUntil > Date.now();
   const courage = day.courage?.[0];
-  const lvl = state.courageLevel || 1;
-  const tries = state.courageTries || 0;
-
   function notNow(t) {
     if (t.src === 'block') setTask(t, { skipped: true, skips: (t.block?.skips || 0) + 1 });
     else setTask(t, { snooze: today, skips: (t.task?.skips || 0) + 1 });
@@ -592,6 +652,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   function doneNow(t) {
     if (t.src === 'block') setTask(t, { done: true });
     else { setTask(t, { done: true }); patchDay(today, { extraDone: (day.extraDone || 0) + 1 }); }
+    setToast(line('done'));
   }
   function saveSmaller(t) {
     if (!step.trim()) return;
@@ -600,17 +661,9 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
     setSmaller(null); setStep('');
     startTask({ ...t, detail: step.trim() });
   }
-  function tried() {
-    const n = tries + 1;
-    const d = { ...day, courage: day.courage.map((c, i) => (i === 0 ? { ...c, done: true } : c)), courageTries: (day.courageTries || 0) + 1 };
-    if (n >= 5 && lvl < 10) {
-      commit({ days: [d], courageTries: 0, courageLevel: lvl + 1 });
-      setToast(`Level up! You're on courage level ${lvl + 1} from tomorrow.`);
-    } else {
-      commit({ days: [d], courageTries: n });
-      setToast('That counts. Trying is the rep.');
-    }
-  }
+  const bed = tick.mins >= 21 * 60 && (
+        <button className="card tapcard night" onClick={() => sleepCall('sleep')}><div><b>🌙 Going to sleep, phone down</b><div className="hint">Everything goes quiet until you open Coach again.</div></div></button>
+  );
 
   return (
     <>
@@ -652,11 +705,13 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         </div>
       )}
 
+      {tick.mins >= 22 * 60 + 30 && bed}
+      <Swiper>
       {hero ? (
         <div className="hero">
           <div className="hero-top">
             <span className="hero-k">{isCur ? 'RIGHT NOW' : 'DO THIS NEXT'}{hero.important && <span className="imp-tag">★ MUST DO</span>}</span>
-            {hero.block && <span className="hero-time">{range(hero.block)}</span>}
+            <button className="speak" aria-label="Read it out" onClick={() => speak(`${line('open', hero.title)} ${hero.detail ? `Start with: ${hero.detail}.` : ''} ${line('push')}`)}>🔊</button>
           </div>
           <h2 className="hero-title">{hero.title}</h2>
           {hero.detail && <p className="hero-detail"><span>First step:</span> {hero.detail}</p>}
@@ -675,7 +730,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
               {!hero.detail && <button className="link" onClick={() => { setSmaller(hero.id); setStep(''); }}>Feels too big? Make it smaller →</button>}
             </>
           )}
-          {hero.block && isCur && <p className="hero-finish">Finish by {nice(hero.block.end)}</p>}
+          {hero.block && <p className="hero-finish">{range(hero.block)}{hero.block.goal ? ` · 🎯 ${hero.block.goal}` : ''}</p>}
         </div>
       ) : (
         <div className="hero">
@@ -684,6 +739,8 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
           <button className="btn primary start" onClick={() => setTab('plan')}>Add a task →</button>
         </div>
       )}
+      {courage && <CourageSlide c={courage} state={state} line={line} open={() => setTab('courage')} />}
+      </Swiper>
 
       {day.mvd ? (
         <div className="card">
@@ -726,20 +783,79 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
 
       <button className="btn danger-soft big" onClick={() => setRescue(true)}>I'm getting distracted</button>
 
-      {courage && (
-        <div className="card">
-          <div className="row-between"><p className="lbl" style={{ margin: 0 }}>Courage rep · level {lvl}</p><span className="hint">{tries} of 5 tries</span></div>
-          <p className="big-text">{courage.text}</p>
-          <button className="btn gold-soft" style={{ width: '100%' }} onClick={tried}>{courage.done ? 'Tried ✓ · tried again?' : 'I tried it'}</button>
-          <p className="hint" style={{ marginTop: 8 }}>Awkward or ignored still counts. Trying is the rep. 5 tries moves you up a level.</p>
-        </div>
+      {tick.mins >= 18 * 60 && !day.review && (
+        <button className="card tapcard" onClick={() => setTab('review')}><div><b>Day's done? 2-minute review</b><div className="hint">Say your wins, then set tomorrow.</div></div><span className="chev">›</span></button>
       )}
+      {tick.mins < 22 * 60 + 30 && bed}
     </>
   );
 }
 
+// Two cards side by side: the task, then your courage rep. Shows the second one by itself once, until you touch it.
+let swipedOnce = false;
+function Swiper({ children }) {
+  const box = useRef(null);
+  const [at, setAt] = useState(0);
+  const slides = [].concat(children).filter(Boolean);
+  const go = (i) => box.current?.scrollTo({ left: i * box.current.clientWidth, behavior: 'smooth' });
+  const timers = useRef([]);
+  const stop = () => { swipedOnce = true; timers.current.forEach(clearTimeout); };
+  useEffect(() => {
+    if (swipedOnce || slides.length < 2 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    timers.current = [setTimeout(() => go(1), 5000), setTimeout(() => { go(0); swipedOnce = true; }, 11000)];
+    return () => timers.current.forEach(clearTimeout);
+  }, [slides.length]);
+  return (
+    <div onPointerDown={stop}>
+      <div className="swiper" ref={box} onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
+        {slides.map((c, i) => <div className="slide" key={i}>{c}</div>)}
+      </div>
+      {slides.length > 1 && <div className="dots">{['Task', 'Courage'].map((l, i) => <button key={l} className={at === i ? 'on' : ''} onClick={() => go(i)}>{l}</button>)}</div>}
+    </div>
+  );
+}
+function CourageSlide({ c, state, line, open }) {
+  const m = missionOf(c, state.courageLevel);
+  return (
+    <div className="hero brave">
+      <div className="hero-top"><span className="hero-k">{c.done ? 'COURAGE REP DONE ✓' : 'COURAGE REP'}</span><button className="speak" aria-label="Read it out" onClick={() => speak(`${line('courage')} ${m.text}`)}>🔊</button></div>
+      <h2 className="hero-title">{m.text}</h2>
+      {m.say && <p className="hero-detail"><span>Say:</span> {m.say}</p>}
+      <button className="btn gold start" onClick={open}>{c.done ? 'See your progress' : c.at ? `Set for ${nice(c.at)} · open` : "I'm going to do it →"}</button>
+    </div>
+  );
+}
+
+// ---------- SLEEP ----------
+const hoursText = (m) => (m == null ? '' : `${Math.floor(m / 60)}h ${m % 60}m`);
+function SleepScreen({ at, sleepCall }) {
+  return (
+    <div className="focus night-bg">
+      <div className="focus-mid">
+        <div style={{ fontSize: 56 }}>🌙</div>
+        <h1 className="focus-title">Phone down. Good night.</h1>
+        <p className="sub">Asleep since {timeOf(at)}. 8 hours is <b>{timeOf(at + 8 * 3600000)}</b>.</p>
+        <p className="hint">Voice, notifications and all tasks are off until you open Coach again. Then everything goes back to how it was.</p>
+      </div>
+      <button className="btn primary big" onClick={() => sleepCall('wake')}>☀️ I'm awake now</button>
+      <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => sleepCall('cancel')}>Not sleeping yet, go back</button>
+    </div>
+  );
+}
+function MorningCard({ m, onClose }) {
+  const mins = m.entry?.mins;
+  return (
+    <div className="hero sun" style={{ margin: '0 0 16px' }}>
+      <div className="hero-top"><span className="hero-k">GOOD MORNING</span><button className="x" aria-label="Close" onClick={onClose}>✕</button></div>
+      <h2 className="hero-title">{m.goal || 'A fresh day. One thing first.'}</h2>
+      <p className="hero-detail">{m.goal && <span>That's today's goal. </span>}{mins ? <>You slept <b>{hoursText(mins)}</b>.</> : null}</p>
+      <button className="btn primary start" style={{ marginTop: 14 }} onClick={() => speak(m.say)}>🔊 Hear my morning</button>
+    </div>
+  );
+}
+
 // ---------- FOCUS (after Start): keeps counting until you stop ----------
-function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue, tick, say, commit, patchDay }) {
+function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue, tick, say, commit, patchDay, line, setToast }) {
   const [smaller, setSmaller] = useState(false);
   const [step, setStep] = useState('');
   const spokeTen = useRef(false);
@@ -750,8 +866,16 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
   const pct = past ? 1 : Math.min(1, (now - focus.startedAt) / Math.max(1, focus.endsAt - focus.startedAt));
   const C = 2 * Math.PI * 86;
   useEffect(() => {
-    if (past && !spokeTen.current) { spokeTen.current = true; say("Ten minutes done. That's a start. Keep going, I'm counting."); }
+    if (past && !spokeTen.current) { spokeTen.current = true; say(`Ten minutes done. ${line('push')}`); }
   }, [past]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One hour is the limit: the timer stops and logs itself.
+  const over = now - focus.startedAt >= MAX_TASK * 60000;
+  useEffect(() => {
+    if (!over) return;
+    endFocus();
+    say(`One hour on ${focus.title}. ${line('done')} Take a break.`);
+    setToast({ text: `1 hour logged on ${focus.title}.`, label: 'Mark finished', undo: () => setTask({ src: focus.src, id: focus.id }, { done: true }) });
+  }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = { src: focus.src, id: focus.id };
   function finished() {
     const d = closeFocusDay(dayOf(today));
@@ -760,7 +884,7 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
     } else {
       commit({ inbox: state.inbox.map((x) => (x.id === focus.id ? { ...x, done: true } : x)), days: [{ ...d, extraDone: (d.extraDone || 0) + 1 }] });
     }
-    say(`Done. ${worked} minutes of real work.`);
+    say(`Done. ${worked} minutes. ${line('done')}`);
   }
   function saveSmaller() {
     if (!step.trim()) return;
@@ -785,7 +909,7 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
         </svg>
         <h1 className="focus-title">{focus.title}</h1>
         {focus.detail && <p className="hero-detail" style={{ textAlign: 'center' }}><span>Start with:</span> {focus.detail}</p>}
-        <p className="hint center">{past ? "10 minutes done. I'll keep counting until you tap a button." : "Phone face down. Only this. I'll keep counting after 10 minutes."}</p>
+        <p className="hint center">{past ? "10 minutes done. I'll stop by myself at 1 hour." : "Phone face down. Only this. I'll keep counting after 10 minutes."}</p>
       </div>
 
       {smaller ? (
@@ -895,101 +1019,104 @@ function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDa
 }
 
 // ---------- PLAN ----------
-function Timeline({ date, blocks, tick, isToday, setBlock, removeBlock, editBlock }) {
-  if (!blocks.length) return <p className="hint">Nothing yet. Add tasks yourself, or let the AI plan it once.</p>;
-  return blocks.map((b) => {
+function Timeline({ date, blocks: all, tick, isToday, setBlock, removeBlock, editBlock, tickBlock }) {
+  const [showDone, setShowDone] = useState(false);
+  const doneN = all.filter((b) => b.done).length;
+  const blocks = showDone ? all : all.filter((b) => !b.done);
+  if (!all.length) return <p className="hint">Nothing yet. Add tasks yourself, or tell the AI below what you want to do.</p>;
+  return <>{blocks.map((b) => {
     const isCur = isToday && toMin(b.start) <= tick.mins && tick.mins < toMin(b.end);
     const late = isToday && !b.done && toMin(b.end) <= tick.mins;
     return (
       <div key={b.id} className={`blk ${isCur ? 'cur' : ''} ${b.done ? 'done' : ''}`}>
-        <Box on={b.done} onClick={() => setBlock(date, b.id, { done: !b.done })} />
+        <Box on={b.done} onClick={() => tickBlock(date, b)} />
         <div className="blk-time">{nice(b.start)}<br />{nice(b.end)}</div>
         <div className="blk-body" onClick={() => editBlock(date, b)}>
           {isCur && <div className="now-k">NOW</div>}
           <div className="ti">{b.important && <span className="star-ic">★ </span>}{b.title}</div>
           <div className="de">{b.routineId ? `↻ Routine${b.detail ? ' · ' + b.detail : ''}` : late ? (b.skips ? `Pushed ${b.skips}× · still to do` : 'Missed · still to do') : b.detail}</div>
+          {b.goal && <div className="goalchip">🎯 {b.goal}</div>}
         </div>
         <Star on={b.important} onClick={() => setBlock(date, b.id, { important: !b.important })} />
         <button className="x" aria-label="Delete" onClick={() => confirm(`Delete "${b.title}"?`) && removeBlock(date, b)}>✕</button>
       </div>
     );
-  });
+  })}
+  {doneN > 0 && <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} {doneN} finished ✓</button>}</>;
 }
 
-function AiPlanBox({ which, day, hasTasks, api, load, setErr, say, setTab }) {
+function AiPlanBox({ which, day, api, load, say, setTab, setToast }) {
   const [extra, setExtra] = useState('');
   const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null); // { ok, text } right under the button, so you always see what happened
   const plans = day.plans || 0;
   const replan = plans >= 1;
-  if (plans >= 3) {
-    return (
-      <div className="aibox">
-        <p style={{ margin: 0, fontWeight: 600 }}>Planned 3 times already. No more planning today.</p>
-        <p className="hint">The plan is good enough. Doing beats re-planning.</p>
-        <button className="btn primary" style={{ width: '100%' }} onClick={() => setTab('now')}>Go to Now and start →</button>
-      </div>
-    );
-  }
-  async function plan() {
-    if (replan && !extra.trim()) return setErr('Write what changed first.');
-    setBusy(true);
-    try { const r = await api('/api/plan', { method: 'POST', body: JSON.stringify({ extra, which }) }); await load(); if (which === 'today') say(r.day.briefing); setExtra(''); }
-    catch (e) { setErr(`Planning failed: ${e.message}`); }
+  const full = plans >= 3;
+  async function plan(simple) {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api('/api/plan', { method: 'POST', body: JSON.stringify({ extra, which, simple }) });
+      await load();
+      const text = r.added ? `Added ${r.added} task${r.added > 1 ? 's' : ''} to ${dateLabel(r.date)}${r.goalTasks ? `, ${r.goalTasks} for your goals` : ''} ✓` : 'Nothing new to add: it was all there already.';
+      setMsg({ ok: true, text }); setToast(text); setExtra('');
+      if (which === 'today' && !simple) say(r.day.briefing);
+    } catch (e) {
+      setMsg({ ok: false, text: /^Error 50|^Gemini|fetch|abort|JSON/i.test(e.message) ? 'The AI didn\'t answer this time. Your words are still here: try again, or add them without AI.' : e.message });
+    }
     setBusy(false);
   }
   return (
     <div className="aibox">
-      <div className="row-between"><b className="ai-k">✦ {replan ? 'Re-plan with AI' : 'Plan with AI'}</b><Tag ai /></div>
-      <p className="hint" style={{ margin: '6px 0 8px' }}>{replan ? 'Already planned once. Tell the coach what changed.' : 'Optional. Plans once, around your routine and tasks.'} Task names, project names and this note go to the AI.</p>
-      <Field area value={extra} onChange={setExtra} placeholder={replan ? 'What changed? e.g. Gym moved to evening' : which === 'today' ? "Anything about today? What's urgent…" : 'Anything about tomorrow? Meetings, plans…'} />
-      <button className="btn ai" style={{ width: '100%', marginTop: 8 }} disabled={busy || (replan && !extra.trim())} onClick={plan}>
-        {busy ? 'Planning…' : replan ? `Re-plan ${which === 'today' ? 'rest of today' : 'tomorrow'} (${3 - plans} of 3 left)` : `Plan ${which} with AI`}
-      </button>
-      {!hasTasks && which === 'today' && <p className="hint" style={{ marginBottom: 0 }}>You don't need a plan to start. Now → Start works with just your task list.</p>}
+      <div className="row-between"><b className="ai-k">{which === 'today' ? 'What do you want to do today?' : 'What do you want to do tomorrow?'}</b><Tag ai /></div>
+      <p className="hint" style={{ margin: '6px 0 8px' }}>Say it in your own words. Each thing becomes a task. {replan ? 'Planning again replaces the AI tasks you haven\'t done. Your own tasks and routine stay.' : 'If the day has room, 1 or 2 goal tasks are added too.'}</p>
+      <Field area value={extra} onChange={(v) => { setExtra(v); setMsg(null); }} placeholder={replan ? 'What changed? e.g. gym moved to evening' : 'e.g. finish the login page, call the bank, gym at 6 PM'} />
+      {full ? <p className="hint">Planned 3 times with AI already. You can still add tasks without it.</p> : (
+        <button className="btn ai" style={{ width: '100%', marginTop: 8 }} disabled={busy || (replan && !extra.trim())} onClick={() => plan(false)}>
+          {busy ? 'Planning… about 20 seconds' : replan ? `Plan again with AI (${3 - plans} left)` : `✦ Plan ${which} with AI`}
+        </button>
+      )}
+      {extra.trim() && !busy && <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => plan(true)}>Just add these as tasks (no AI)</button>}
+      {full && which === 'today' && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => setTab('now')}>Go to Now and start →</button>}
+      {msg && <p className={msg.ok ? 'okmsg' : 'err'} style={{ margin: '10px 0 0' }}>{msg.text}</p>}
     </div>
   );
 }
 
-function MorningMessage({ day, commit, say }) {
-  const [text, setText] = useState(day.briefing || '');
-  const [saved, setSaved] = useState(false);
-  useEffect(() => { setText(day.briefing || ''); }, [day.briefing]);
+// One goal for tomorrow. Filled in by the AI plan; you can change it. Read out when you wake up.
+function DayGoal({ day, commit }) {
+  const [text, setText] = useState(day.goal || '');
+  useEffect(() => { setText(day.goal || ''); }, [day.goal]);
+  const changed = text.trim() !== (day.goal || '');
   return (
-    <div style={{ marginTop: 16 }}>
-      <LabelRow pv>Morning message</LabelRow>
-      <p className="hint" style={{ marginTop: 0 }}>Your phone reads this out with the morning shortcut.</p>
-      <Field area value={text} onChange={(v) => { setText(v); setSaved(false); }} placeholder="Plan tomorrow with AI to get a message, or write your own." />
-      <div className="row" style={{ marginTop: 8 }}>
-        <button className="btn ghost" onClick={() => speak(text)}>🔊 Play</button>
-        <button className="btn primary" onClick={() => { commit({ days: [{ ...day, briefing: text }] }); setSaved(true); }}>{saved ? 'Saved ✓' : 'Save message'}</button>
-      </div>
+    <div style={{ marginBottom: 12 }}>
+      <label style={{ marginTop: 6 }}>🎯 Tomorrow's one goal</label>
+      <Field value={text} onChange={setText} placeholder="Fills in by itself when you plan" onEnter={() => commit({ days: [{ ...day, goal: text.trim() }] })} />
+      {changed ? <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => commit({ days: [{ ...day, goal: text.trim() }] })}>Save goal</button>
+        : <p className="hint">This is your morning message: you'll hear it when you wake up.</p>}
     </div>
   );
 }
 
-function PlanTab({ state, today, tomorrow, dayOf, tick, setBlock, removeBlock, editBlock, openNew, commit, api, load, setErr, say, setTab, setEditing, showTomorrow, setShowTomorrow }) {
+function PlanTab({ state, today, tomorrow, dayOf, tick, setBlock, removeBlock, editBlock, openNew, commit, api, load, setErr, say, setTab, setEditing, showTomorrow, setShowTomorrow, tickBlock, setToast, tickGoalTask, addGoalTask }) {
+  const night = tick.mins >= 20 * 60; // from 8 PM the plan is about tomorrow
+  const openTom = showTomorrow ?? night;
   const [task, setTask] = useState('');
-  const [warn, setWarn] = useState(false);
-  const [idea, setIdea] = useState('');
   const tDay = dayOf(today);
   const mDay = dayOf(tomorrow);
   const tBlocks = sortBlocks(tDay.blocks);
   const mBlocks = sortBlocks(mDay.blocks);
   const open = state.inbox.filter((t) => !t.done);
-  const ideas = state.ideas || [];
-  const addTask = (force) => {
+  const addTask = () => {
     if (!task.trim()) return;
-    if (!force && open.length >= 5) { setWarn(true); return; }
     commit({ inbox: [...state.inbox, { id: uid(), text: task.trim(), done: false, created: Date.now() }] });
-    setTask(''); setWarn(false);
+    setTask('');
   };
-  const parkIdea = (text) => { if (!text.trim()) return; commit({ ideas: [{ id: uid(), text: text.trim(), created: Date.now() }, ...ideas] }); };
   const setInbox = (id, patch) => commit({ inbox: state.inbox.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
   const moveTo = (t, when) => {
     const s = when === 'today' ? Math.ceil((tick.mins + 1) / 15) * 15 : 10 * 60;
     setEditing({ isNew: true, when, block: { title: t.text, detail: t.step || '', important: !!t.important, skips: t.skips || 0, start: fromMin(s), end: fromMin(s + 60), fromInbox: t.id } });
   };
-  const tl = { tick, setBlock, removeBlock, editBlock };
+  const tl = { tick, setBlock, removeBlock, editBlock, tickBlock };
 
   return (
     <>
@@ -998,41 +1125,36 @@ function PlanTab({ state, today, tomorrow, dayOf, tick, setBlock, removeBlock, e
       <section className="card">
         <div className="row-between"><h2 className="h2">Today <span className="h2-sub">· {dateLabel(today)}</span></h2><button className="btn primary xs" onClick={() => openNew('today')}>+ Add</button></div>
         <Timeline date={today} blocks={tBlocks} isToday {...tl} />
-        <AiPlanBox which="today" day={tDay} hasTasks={tBlocks.length > 0} {...{ api, load, setErr, say, setTab }} />
+        {tick.mins < 21 * 60 && <Suggest {...{ state, date: today, addGoalTask }} />}
+        {tick.mins < 23 * 60 && <AiPlanBox which="today" day={tDay} {...{ api, load, say, setTab, setToast }} />}
       </section>
 
       <section className="card">
-        <button className="row-between plain" onClick={() => setShowTomorrow(!showTomorrow)}>
-          <h2 className="h2">Tomorrow <span className="h2-sub">· {dateLabel(tomorrow)}{mBlocks.length ? ` · ${mBlocks.length} task${mBlocks.length > 1 ? 's' : ''}` : ''}</span></h2><span className="chev">{showTomorrow ? '▾' : '›'}</span>
+        <button className="row-between plain" onClick={() => setShowTomorrow(!openTom)}>
+          <h2 className="h2">Tomorrow <span className="h2-sub">· {dateLabel(tomorrow)}{mBlocks.length ? ` · ${mBlocks.length} task${mBlocks.length > 1 ? 's' : ''}` : ''}</span></h2><span className="chev">{openTom ? '▾' : '›'}</span>
         </button>
-        {showTomorrow && (
+        {openTom && (
           <div style={{ marginTop: 10 }}>
+            <DayGoal day={mDay} commit={commit} />
             <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6 }}><button className="btn primary xs" onClick={() => openNew('tomorrow')}>+ Add</button></div>
             <Timeline date={tomorrow} blocks={mBlocks} {...tl} />
-            <AiPlanBox which="tomorrow" day={mDay} hasTasks={mBlocks.length > 0} {...{ api, load, setErr, say, setTab }} />
-            <MorningMessage day={mDay} commit={commit} say={say} />
+            <Suggest {...{ state, date: tomorrow, addGoalTask }} />
+            <AiPlanBox which="tomorrow" day={mDay} {...{ api, load, say, setTab, setToast }} />
           </div>
         )}
       </section>
 
+      <GoalTasks {...{ state, today, tomorrow, commit, setTab, tickGoalTask, addGoalTask }} />
+
       <section className="card">
-        <h2 className="h2">All tasks <span className="h2-sub">· {open.length}</span></h2>
-        <p className="hint" style={{ marginTop: 4 }}>Things to do sometime. Start picks from here. Task names go to the AI only when you plan with AI.</p>
-        <Field value={task} onChange={(v) => { setTask(v); setWarn(false); }} placeholder="Add a task…" onEnter={() => addTask(false)} />
-        {warn ? (
-          <div className="warn">
-            <b>You already have {open.length} open tasks.</b>
-            <div>Is this a real task or an idea?</div>
-            <div className="row" style={{ marginTop: 10 }}>
-              <button className="act" onClick={() => addTask(true)}>Add as task</button>
-              <button className="act gold" onClick={() => { parkIdea(task); setTask(''); setWarn(false); }}>Park as idea</button>
-            </div>
-          </div>
-        ) : task.trim() && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => addTask(false)}>Add task</button>}
+        <div className="row-between"><h2 className="h2">Other tasks <span className="h2-sub">· {open.length}</span></h2>{open.length > 1 && <button className="link" style={{ margin: 0 }} onClick={() => { const old = state.inbox; commit({ inbox: old.filter((t) => t.done) }); setToast({ text: `Cleared ${open.length} tasks`, undo: () => commit({ inbox: old }) }); }}>Clear all</button>}</div>
+        <p className="hint" style={{ marginTop: 4 }}>Quick things you add, and must-dos you didn't finish on earlier days.</p>
+        <Field value={task} onChange={setTask} placeholder="Add a task…" onEnter={addTask} />
+        {task.trim() && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={addTask}>Add task</button>}
         {open.map((t) => (
           <div key={t.id} className="task">
             <div className="task-top">
-              <Box on={false} onClick={() => setInbox(t.id, { done: true })} />
+              <Box on={false} onClick={() => { setInbox(t.id, { done: true }); setToast({ text: `Finished: ${t.text}`, undo: () => setInbox(t.id, { done: false }) }); }} />
               <div className="task-text">{t.text}{(t.skips || 0) >= 2 && <span className="pushed">pushed {t.skips}×</span>}</div>
             </div>
             <div className="acts">
@@ -1046,70 +1168,225 @@ function PlanTab({ state, today, tomorrow, dayOf, tick, setBlock, removeBlock, e
         {!open.length && <p className="hint">Empty.</p>}
       </section>
 
-      <section className="card">
-        <div className="row-between"><h2 className="h2">Ideas</h2><Tag /></div>
-        <p className="hint" style={{ marginTop: 4 }}>New ideas park here, not in your tasks. Make one a task only when you decide to do it.</p>
-        <Field value={idea} onChange={setIdea} placeholder="Park an idea…" onEnter={() => { parkIdea(idea); setIdea(''); }} />
-        {idea.trim() && <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { parkIdea(idea); setIdea(''); }}>Park it</button>}
-        {ideas.map((i) => (
-          <div key={i.id} className="task">
-            <div className="task-text" style={{ paddingLeft: 0 }}>{i.text}</div>
-            <div className="acts" style={{ paddingLeft: 0 }}>
-              <button className="act" onClick={() => commit({ ideas: ideas.filter((x) => x.id !== i.id), inbox: [...state.inbox, { id: uid(), text: i.text, done: false, created: Date.now() }] })}>Make it a task</button>
-              <button className="act dim" onClick={() => commit({ ideas: ideas.filter((x) => x.id !== i.id) })}>Delete</button>
-            </div>
-          </div>
-        ))}
-      </section>
     </>
   );
 }
 
-// ---------- COACH ----------
-const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#8B9CFF', 'Good'], [5, '#3ECF8E', 'Great']];
-function CoachTab({ state, today, dayOf, api, load, setErr, say, goTomorrow }) {
-  const [msg, setMsg] = useState('');
-  const [chat, setChat] = useState(state.chat || []);
-  const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState(false);
-  const endRef = useRef(null);
-  const style = { sensei: 'Sensei', lasso: 'Ted Lasso', miyagi: 'Mr. Miyagi', gentle: 'Gentle' }[styleKey(state.profile.style)];
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [chat]);
+// Goal tasks that would fit this day but aren't on it yet. One tap adds them.
+function Suggest({ state, date, addGoalTask }) {
+  const list = nextGoalTasks(state, date, 3);
+  if (!list.length) return null;
+  return (
+    <div className="suggest">
+      <p className="lbl" style={{ margin: '0 0 8px' }}>🎯 You could add, for your goals</p>
+      {list.map((t) => <button key={t.id} className="sug" onClick={() => addGoalTask(t, date)}><span>{t.text}<em>{t.goalText}</em></span><b>+ Add</b></button>)}
+    </div>
+  );
+}
 
-  async function send() {
-    const m = msg.trim(); if (!m) return;
-    setChat((c) => [...c, { role: 'user', text: m }]); setMsg(''); setBusy(true);
-    try { const r = await api('/api/coach', { method: 'POST', body: JSON.stringify({ message: m }) }); setChat((c) => [...c, { role: 'coach', text: r.reply }]); say(r.reply); }
-    catch (e) { setErr(e.message); }
-    setBusy(false);
+// Every step of every goal, short-term first.
+function GoalTasks({ state, today, tomorrow, commit, setTab, tickGoalTask, addGoalTask }) {
+  const [more, setMore] = useState({});
+  const goals = (state.goals || []).filter((g) => !g.done);
+  const all = state.goalTasks || [];
+  const on = (date, t) => (state.days?.[date]?.blocks || []).some((b) => b.goalTaskId === t.id);
+  return (
+    <section className="card">
+      <h2 className="h2">Goal tasks</h2>
+      {!goals.length || !all.length ? (
+        <>
+          <p className="hint" style={{ marginTop: 4 }}>{goals.length ? 'Your goals have no steps yet.' : 'Write your goals first, and Coach breaks them into small steps.'}</p>
+          <button className="btn primary" style={{ width: '100%', marginTop: 6 }} onClick={() => setTab('you')}>{goals.length ? 'Make steps in You →' : 'Add goals in You →'}</button>
+        </>
+      ) : ['short', 'long'].map((term) => {
+        const gs = goals.filter((g) => g.term === term && all.some((t) => t.goalId === g.id));
+        return gs.length > 0 && (
+          <div key={term}>
+            <p className="lbl" style={{ margin: '18px 0 0' }}>{TERMS[term].name} · {TERMS[term].hint}</p>
+            {gs.map((g) => {
+              const mine = all.filter((t) => t.goalId === g.id);
+              const steps = mine.filter((t) => !t.perWeek);
+              const open = [...mine.filter((t) => t.perWeek), ...steps.filter((t) => !t.done)];
+              const shown = more[g.id] ? open : open.slice(0, 3);
+              return (
+                <div key={g.id} className="goalgroup">
+                  <div className="row-between"><b>🎯 {g.text}</b><span className="hint" style={{ margin: 0, flex: 'none' }}>{steps.filter((t) => t.done).length}/{steps.length}</span></div>
+                  {shown.map((t) => {
+                    const didToday = t.perWeek && (t.doneDates || []).includes(today);
+                    return (
+                      <div key={t.id} className="task">
+                        <div className="task-top">
+                          <Box on={didToday} onClick={() => !didToday && tickGoalTask(t)} />
+                          <div className="task-text">{t.text}{t.perWeek ? <span className="pushed blue">{t.perWeek >= 7 ? 'daily' : `${t.perWeek}× a week`}</span> : null}<div className="hint" style={{ margin: '3px 0 0' }}>{t.mins} min{t.step ? ` · ${t.step}` : ''}</div></div>
+                        </div>
+                        <div className="acts">
+                          {on(today, t) ? <span className="act gold">In today ✓</span> : <button className="act" onClick={() => addGoalTask(t, today)}>Today</button>}
+                          {on(tomorrow, t) ? <span className="act gold">In tomorrow ✓</span> : <button className="act" onClick={() => addGoalTask(t, tomorrow)}>Tomorrow</button>}
+                          <button className="act dim" onClick={() => commit({ goalTasks: all.filter((x) => x.id !== t.id) })}>Delete</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!open.length && <p className="hint">All steps done. Reached it? Tick the goal in You.</p>}
+                  {open.length > 3 && <button className="link" onClick={() => setMore({ ...more, [g.id]: !more[g.id] })}>{more[g.id] ? 'Show fewer' : `Show all ${open.length} steps`}</button>}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+// ---------- COURAGE ----------
+const FEAR = [[1, '😌'], [2, '🙂'], [3, '😬'], [4, '😨'], [5, '😱']];
+function FearPick({ value, onPick }) {
+  return <div className="moods">{FEAR.map(([v, e]) => <button key={v} className={`mood ${value === v ? 'on' : ''}`} onClick={() => onPick(v)}><span style={{ fontSize: 24 }}>{e}</span>{v}</button>)}</div>;
+}
+function CourageTab({ state, today, dayOf, tick, commit, say, line, setToast, sleepCall }) {
+  const day = dayOf(today);
+  const c = day.courage?.[0] || {};
+  const lvl = state.courageLevel || 1;
+  const tries = state.courageTries || 0;
+  const m = missionOf(c, lvl) || { text: '', say: '', tip: '' };
+  const [step, setStep] = useState(c.goAt && !c.done && !c.froze ? 'go' : ''); // '' | 'before' | 'go' | 'after'
+  const log = state.courageLog || [];
+  const setC = (p, more = {}) => commit({ days: [{ ...day, courage: [{ ...c, ...p }] }], ...more });
+  const list = COURAGE[(c.lvl || lvl) - 1] || COURAGE[0];
+  const swap = () => { const i = ((Number.isInteger(c.i) ? c.i : 0) + 1) % list.length; setC({ i, lvl: c.lvl || lvl, text: list[i].text, at: c.at || null }); };
+  const setLevel = (n) => commit({ courageLevel: n, courageTries: 0, days: [{ ...day, courage: [{ id: uid(), lvl: n, i: 0, text: COURAGE[n - 1][0].text, done: false }] }] });
+
+  function go(before) {
+    setC({ before, goAt: Date.now() });
+    setStep('go');
+    say(`${line('courage')} ${m.say ? `Say: ${m.say}` : ''} Three. Two. One. Go.`);
   }
-  if (review) return <ReviewView {...{ state, today, dayOf, api, load, setErr, say, goTomorrow }} onBack={() => setReview(false)} />;
+  function did(after) {
+    const n = tries + 1;
+    const up = n >= 5 && lvl < COURAGE.length;
+    const entry = { date: today, text: m.text, lvl: c.lvl || lvl, before: c.before || null, after, did: true };
+    setC({ done: true, after, goAt: null }, { courageLog: [...log, entry], courageTries: up ? 0 : n, ...(up ? { courageLevel: lvl + 1 } : {}) });
+    setStep('');
+    const text = up ? `Level up! You're on level ${lvl + 1} from tomorrow.` : c.before > after ? `You expected ${c.before}, it was ${after}. Remember that.` : 'You did it. That is the rep.';
+    setToast(text); say(`${line('done')} ${text}`);
+  }
+  function froze() {
+    const i = lvl === 1 ? ((c.i || 0) + 1) % 3 : 0;
+    const easier = Math.max(1, (c.lvl || lvl) - 1);
+    const next = COURAGE[easier - 1][i];
+    commit({ courageLog: [...log, { date: today, text: m.text, lvl: c.lvl || lvl, before: c.before || null, did: false }], days: [{ ...day, courage: [{ id: uid(), lvl: easier, i, text: next.text, done: false }] }] });
+    setStep('');
+    setToast('Logged. You went there, and that counts. Here is a smaller one.');
+  }
+  const again = () => { const i = ((c.i || 0) + 1) % list.length; setC({ done: false, froze: false, goAt: null, before: null, after: null, at: null, i, text: list[i].text }); };
+
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+  const both = log.filter((e) => e.did && e.before && e.after);
+  const avg = (k) => (both.reduce((x, e) => x + e[k], 0) / both.length).toFixed(1);
+  const total = log.filter((e) => e.did).length;
+  const times = [['11:00', 'Morning'], ['14:00', 'Afternoon'], ['18:30', 'Evening']].filter(([t]) => toMin(t) > tick.mins);
+
   return (
     <>
-      <div className="row-between">
-        <div><h1 className="h1">Coach</h1><p className="sub" style={{ marginTop: 2 }}>{style} style · talk when you're stuck</p></div>
-        <button className="btn ghost xs" onClick={() => setReview(true)}>Day review</button>
+      <div className="row-between"><h1 className="h1">Courage</h1><span className="hint">Level {lvl} of {COURAGE.length}</span></div>
+
+      <div className="hero brave">
+        {step === 'before' ? (
+          <>
+            <span className="hero-k">HOW SCARY DOES IT FEEL?</span>
+            <h2 className="hero-title">{m.text}</h2>
+            <FearPick onPick={go} />
+            <p className="hint">Tap a number and go. Don't sit with it: walk within 3 seconds.</p>
+          </>
+        ) : step === 'go' ? (
+          <>
+            <span className="hero-k">GO NOW. PHONE IN POCKET.</span>
+            <h2 className="hero-title">{m.say ? `"${m.say}"` : m.text}</h2>
+            <p className="hero-detail">{m.tip}</p>
+            <button className="btn gold start" onClick={() => setStep('after')}>I did it</button>
+            <button className="btn gold-ghost" style={{ width: '100%', marginTop: 8 }} onClick={froze}>I froze. Give me a smaller one</button>
+            <p className="hint">Awkward or ignored still counts as doing it. I'll ask you in 15 minutes.</p>
+          </>
+        ) : step === 'after' ? (
+          <>
+            <span className="hero-k">HOW SCARY WAS IT REALLY?</span>
+            <h2 className="hero-title">You did it. Now be honest.</h2>
+            <FearPick onPick={did} />
+          </>
+        ) : c.done ? (
+          <>
+            <span className="hero-k">DONE TODAY ✓</span>
+            <h2 className="hero-title">{m.text}</h2>
+            {c.before && c.after ? <p className="hero-detail">You expected <b>{c.before}</b>. It was <b>{c.after}</b>.</p> : null}
+            <button className="btn gold-ghost" style={{ width: '100%', marginTop: 14 }} onClick={again}>One more while I'm brave</button>
+          </>
+        ) : (
+          <>
+            <div className="hero-top"><span className="hero-k">TODAY'S REP</span><button className="speak" aria-label="Read it out" onClick={() => speak(`${line('courage')} ${m.text}`)}>🔊</button></div>
+            <h2 className="hero-title">{m.text}</h2>
+            {m.say && <p className="hero-detail"><span>Say:</span> {m.say}</p>}
+            <p className="hint">{m.tip}</p>
+            <button className="btn gold start" onClick={() => setStep('before')}>I'm going now</button>
+            <p className="lbl" style={{ margin: '16px 0 8px' }}>Not now? Then pick when</p>
+            <div className="row">
+              {times.map(([t, l]) => <button key={t} className={`pill ${c.at === t ? 'gold' : ''}`} onClick={() => { setC({ at: t }); setToast(`Set. I'll send you there at ${nice(t)}.`); }}>{l} · {nice(t)}</button>)}
+              <input type="time" className="timepill" aria-label="Other time" value={c.at || ''} onChange={(e) => setC({ at: e.target.value || null })} />
+            </div>
+            <button className="link" onClick={swap}>↻ Give me a different one</button>
+          </>
+        )}
       </div>
-      <div className="chat">
-        {!chat.length && <p className="hint">Tell me what's in your head. I'll give you one small step, not a plan.</p>}
-        {chat.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>{m.text}{m.role === 'coach' && <button className="listen" onClick={() => speak(m.text)}>▶ Listen</button>}</div>
-        ))}
-        {busy && <div className="msg coach"><span className="spin">◐</span></div>}
-        <div ref={endRef} />
-      </div>
-      <div className="composer">
-        <p className="tagline" style={{ margin: '0 0 6px' }}><Tag ai /><span>Messages go to Gemini. Keep private details out.</span></p>
-        <div className="row nowrap" style={{ alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}><Field area value={msg} onChange={setMsg} placeholder="Message your coach…" tall={48} /></div>
-          <button className="send" disabled={busy} onClick={send} aria-label="Send">→</button>
+
+      <div className="card">
+        <div className="week">
+          {week.map((d) => { const e = log.filter((x) => x.date === d); const ok = e.some((x) => x.did); return <div key={d} className={ok ? 'yes' : e.length ? 'half' : ''}><i>{ok ? '✓' : ''}</i><span>{DAY_NAMES[wday(d)][0]}</span></div>; })}
+        </div>
+        <p style={{ margin: '12px 0 0', lineHeight: 1.5 }}><b>{total}</b> brave thing{total === 1 ? '' : 's'} so far. {tries} of 5 to the next level.</p>
+        {both.length >= 3 && <p style={{ margin: '6px 0 0', lineHeight: 1.5 }}>You expect fear of <b>{avg('before')}</b>. It turns out to be <b>{avg('after')}</b>.</p>}
+        <div className="row" style={{ marginTop: 12 }}>
+          <button className="btn ghost sm" disabled={lvl <= 1} onClick={() => setLevel(lvl - 1)}>← Easier level</button>
+          <button className="btn ghost sm" disabled={lvl >= COURAGE.length} onClick={() => setLevel(lvl + 1)}>Harder level →</button>
         </div>
       </div>
+
+      <SleepCard state={state} tick={tick} today={today} sleepCall={sleepCall} />
     </>
   );
 }
 
-function ReviewView({ state, today, dayOf, api, load, setErr, say, goTomorrow, onBack }) {
+function Bars({ rows, max, text }) {
+  return <div className="bars">{rows.map(([d, v]) => <div key={d}><em>{v ? text(v) : ''}</em><i style={{ height: v ? Math.max(4, Math.round((v / max) * 64)) : 2 }} /><span>{DAY_NAMES[wday(d)][0]}</span></div>)}</div>;
+}
+function SleepCard({ state, tick, today, sleepCall }) {
+  const log = state.sleepLog || [];
+  const last = log.find((e) => e.date === today);
+  const [edit, setEdit] = useState(false);
+  const [slept, setSlept] = useState('');
+  const [woke, setWoke] = useState('');
+  const rows = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((d) => [d, log.find((e) => e.date === d)?.mins || 0]);
+  const have = rows.filter((x) => x[1]);
+  return (
+    <div className="card">
+      <div className="row-between"><h2 className="h2">Sleep</h2><button className="link" style={{ margin: 0 }} onClick={() => { setSlept(last?.slept || ''); setWoke(last?.woke || ''); setEdit(!edit); }}>{edit ? 'Close' : 'Fix last night'}</button></div>
+      <p style={{ margin: '8px 0 0', lineHeight: 1.5 }}>{last ? (last.mins ? <>Last night <b>{hoursText(last.mins)}</b> · {nice(last.slept)} to {nice(last.woke)}</> : <>Woke at <b>{nice(last.woke)}</b></>) : 'Tap the button when you put the phone down. The rest is automatic, 8 hours at most.'}</p>
+      {edit && (
+        <>
+          <div className="row">
+            <div style={{ flex: 1 }}><label>Slept at</label><input type="time" value={slept} onChange={(e) => setSlept(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><label>Woke at</label><input type="time" value={woke} onChange={(e) => setWoke(e.target.value)} /></div>
+          </div>
+          <button className="btn primary" style={{ width: '100%', marginTop: 10 }} disabled={!woke} onClick={async () => { await sleepCall('edit', { slept, woke }); setEdit(false); }}>Save</button>
+        </>
+      )}
+      {have.length > 0 && <Bars rows={rows} max={480} text={(v) => `${Math.floor(v / 60)}h${v % 60 ? String(v % 60).padStart(2, '0') : ''}`} />}
+      {have.length > 1 && <p className="hint">Average {hoursText(Math.round(have.reduce((a, x) => a + x[1], 0) / have.length))} this week.</p>}
+      <button className="btn ghost" style={{ width: '100%', marginTop: 12 }} onClick={() => sleepCall('sleep')}>🌙 Going to sleep now · {nice(tick.hm)}</button>
+    </div>
+  );
+}
+const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#8B9CFF', 'Good'], [5, '#3ECF8E', 'Great']];
+function ReviewView({ today, dayOf, api, load, setErr, say, goTomorrow, onBack }) {
   const [wins, setWins] = useState('');
   const [score, setScore] = useState(0);
   const [rev, setRev] = useState('');
@@ -1126,7 +1403,7 @@ function ReviewView({ state, today, dayOf, api, load, setErr, say, goTomorrow, o
   }
   return (
     <>
-      <button className="link" style={{ marginTop: 0 }} onClick={onBack}>← Coach</button>
+      <button className="link" style={{ marginTop: 0 }} onClick={onBack}>← Now</button>
       <h1 className="h1" style={{ marginTop: 10 }}>End-of-day review</h1>
       <p className="sub">Two minutes before bed. Unfinished must-dos move to your task list.</p>
       <div className="stats">
@@ -1152,14 +1429,6 @@ function ReviewView({ state, today, dayOf, api, load, setErr, say, goTomorrow, o
 }
 
 // ---------- YOU ----------
-const STYLE_OPTIONS = [
-  ['sensei', 'Sensei (Cobra Kai)', 'Tough, short, no excuses. Pushes you hard.'],
-  ['lasso', 'Ted Lasso', 'Warm, funny, believes in you. Still makes you do it.'],
-  ['miyagi', 'Mr. Miyagi', 'Calm wisdom and short stories, then one clear action.'],
-  ['gentle', 'Gentle', 'Soft and encouraging.'],
-];
-const styleKey = (s) => ({ firm: 'sensei', balanced: 'lasso' }[s] || s || 'sensei');
-
 function VoiceSettings({ commit }) {
   const [voices, setVoices] = useState([]);
   const [prefs, setPrefs] = useState({ rate: 1, pitch: 1.05, ...voicePrefs() });
@@ -1179,25 +1448,12 @@ function VoiceSettings({ commit }) {
     // Shortcuts use the same voice, so save it to the server too.
     if (p.cloudVoice) commit?.({ settings: { cloudVoice: n.cloudVoice } });
   };
-  const ttsUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/api/tts?k=${typeof window !== 'undefined' ? localStorage.getItem('coachKey') || '' : ''}`;
   const chosen = pickVoice(voices, prefs.name);
   const useMs = (prefs.engine || 'cloud') !== 'device';
   return (
     <div className="card">
       <h2 className="h2">Voice</h2>
-      <div className="hintbox">
-        <b>Same natural voice in your Shortcuts:</b>
-        <ol>
-          <li>In <b>What Now</b>, remove <b>Speak Text</b>. Keep <b>Get Dictionary Value</b> (key <b>say</b>).</li>
-          <li>Add <b>Get Contents of URL</b> with this address. Method <b>POST</b>, Request Body <b>JSON</b>, add a Text field named <b>text</b> and set it to the <b>Dictionary Value</b>.</li>
-          <li>Add <b>Play Sound</b> (it plays the result). Keep <b>Show Notification</b> after it.</li>
-          <li>Do the same in your other shortcuts. They use the voice and speed you pick below.</li>
-        </ol>
-        <div><code style={{ wordBreak: 'break-all', fontSize: 12 }}>{ttsUrl}</code></div>
-        <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => navigator.clipboard?.writeText(ttsUrl)}>Copy address</button>
-        <p className="hint" style={{ marginTop: 6 }}>If the natural voice isn't set up yet, keep Speak Text with Voice <b>Zoe (Enhanced)</b> instead. Speed settings only apply inside the app.</p>
-      </div>
-      <label>Voice inside this app</label>
+      <p className="hint" style={{ marginTop: 4 }}>Used in the app and in your Hourly shortcut.</p>
       <button className={`choice ${useMs ? 'on' : ''}`} onClick={() => update({ engine: 'cloud' })}>
         <b>Natural voice (free, Cloudflare)</b>
         <span className="hint">Sounds like a person. Free every day, no card needed.</span>
@@ -1213,9 +1469,10 @@ function VoiceSettings({ commit }) {
       {useMs && ms?.ready && (
         <>
           <select value={prefs.cloudVoice || ms.defaultVoice} onChange={(e) => update({ cloudVoice: e.target.value })}>
-            {ms.voices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            {ms.voices.filter((v) => !v[2]).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            {[...new Set(ms.voices.map((v) => v[2]).filter(Boolean))].map((g) => <optgroup key={g} label={g}>{ms.voices.filter((v) => v[2] === g).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>)}
           </select>
-          <p className="hint"><span className="tag ai">✦ Sent to Cloudflare</span> Only the sentence being spoken (for example a task name or a coach reply). Your mission, goals and notes are never spoken, so never sent.</p>
+          <p className="hint"><span className="tag ai">✦ Sent to Cloudflare</span> Only the sentence being spoken. Your name and mission are taken out first. When the free daily allowance runs out, the phone's own voice takes over.</p>
         </>
       )}
       {!useMs && (
@@ -1272,7 +1529,7 @@ function PushCard({ api }) {
   return (
     <div className="card">
       <h2 className="h2">Notifications</h2>
-      <p className="hint" style={{ marginTop: 4 }}>Nudges on your lock screen: when a task starts, at 10 minutes and every 30 minutes while you focus, missed must-dos, urge checks and break ends. They come even in silent mode.</p>
+      <p className="hint" style={{ marginTop: 4 }}>Task starts, the 1-hour timer stop, missed must-dos and courage time. The app's Silent button stops the voice only, these banners still come. While you sleep, nothing comes.</p>
       {!supported ? (
         <p className="hint">Open Coach from its Home Screen icon (not Safari) to turn these on. Needs iOS 16.4 or newer.</p>
       ) : (
@@ -1286,15 +1543,17 @@ function PushCard({ api }) {
   );
 }
 
-function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, api }) {
+function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
   const [links, setLinks] = useState(false);
-  const style = styleKey(state.profile.style);
-  const lvl = state.courageLevel || 1;
+  const [ai, setAi] = useState(false);
+  const saved = state.profile.style === 'mix' ? 'mix' : styleKey(state.profile.style);
+  const todays = styleKey(state.profile.style, clock().date);
+  const pickStyle = (id) => { commit({ profile: { style: id } }); const k = styleKey(id, clock().date); speak(`${styleLine(k, 'open', { t: 'one small task' })} ${styleLine(k, 'push')}`); };
   const base = typeof window !== 'undefined' ? window.location.origin : '';
   const urls = [
     ['Start (picks one task, starts 10 min)', `/api/start?k=${keyVal}`],
     ['What now? (spoken check-ins)', `/api/now?k=${keyVal}`],
-    ['Hourly voice (plays the voice; silent if no task now)', `/api/hourly?k=${keyVal}`],
+    ['Hourly voice', `/api/hourly?k=${keyVal}`],
     ['Morning briefing', `/api/plan?k=${keyVal}`],
     ['Done (marks current task done)', `/api/done?k=${keyVal}`],
     ["I'm distracted", `/api/distracted?k=${keyVal}`],
@@ -1306,36 +1565,22 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
       <div className="wrap">
         <div className="row-between"><h1 className="h1">Settings</h1><button className="btn ghost xs" onClick={onClose}>Done</button></div>
 
-        <div className="card">
-          <h2 className="h2">What the AI sees</h2>
-          <p className="hint" style={{ marginTop: 4 }}>Gemini's free tier may use what it gets to improve Google's products, so Coach sends as little as possible.</p>
-          <p style={{ margin: '8px 0 4px' }}><Tag ai /> Active project names, task names, wake/sleep times, your chat messages, and your end-of-day wins.</p>
-          <p style={{ margin: '8px 0 0' }}><Tag /> Your name, mission, goals, notes, ideas, distraction log and courage progress. Never sent.</p>
-          <p style={{ margin: '8px 0 0' }} className="hint">With the natural voice on, each sentence Coach speaks inside the app goes to Cloudflare to be turned into audio.</p>
-        </div>
-
         <PushCard api={api} />
 
         <div className="card">
           <h2 className="h2">Coach style</h2>
-          {STYLE_OPTIONS.map(([id, name, desc]) => (
-            <button key={id} className={`choice ${style === id ? 'on' : ''}`} onClick={() => commit({ profile: { style: id } })}>
-              <b>{name}</b><span className="hint">{desc}</span>
+          <p className="hint" style={{ marginTop: 4 }}>Every line you hear is spoken this way: tasks, Start, done, courage and mornings. Tap one to hear it.</p>
+          <button className={`choice ${saved === 'mix' ? 'on' : ''}`} onClick={() => pickStyle('mix')}>
+            <b>🎲 Surprise me: a new coach every day</b><span className="hint">Today it would be {STYLES[styleKey('mix', clock().date)].name}.</span>
+          </button>
+          {STYLE_KEYS.map((id) => (
+            <button key={id} className={`choice ${saved === id ? 'on' : ''}`} onClick={() => pickStyle(id)}>
+              <b>{STYLES[id].name}{saved === 'mix' && todays === id ? ' · today' : ''}</b><span className="hint">{STYLES[id].desc}</span>
             </button>
           ))}
         </div>
 
         <VoiceSettings commit={commit} />
-
-        <div className="card">
-          <h2 className="h2">Courage level</h2>
-          <p className="hint" style={{ marginTop: 4 }}>Each day you get one small social challenge. Every try counts, even if it's awkward. 5 tries moves you up a level.</p>
-          <div className="level"><b>Level {lvl} of {ladder.length || 10}</b><div>{ladder[lvl - 1] || ''}</div></div>
-          <div className="row" style={{ marginTop: 10 }}>
-            <button className="btn ghost" disabled={lvl <= 1} onClick={() => commit({ courageLevel: lvl - 1, courageTries: 0 })}>← Easier</button>
-            <button className="btn ghost" disabled={lvl >= (ladder.length || 10)} onClick={() => commit({ courageLevel: lvl + 1, courageTries: 0 })}>Harder →</button>
-          </div>
-        </div>
 
         <div className="card">
           <div className="toggle">
@@ -1348,22 +1593,107 @@ function Settings({ state, commit, ladder, keyVal, voice, toggleVoice, onClose, 
           <button className="row-between plain" onClick={() => setLinks(!links)}><h2 className="h2">Shortcut links</h2><span className="chev">{links ? '▾' : '›'}</span></button>
           {links && <div style={{ marginTop: 10 }}>
             <p className="hint" style={{ marginTop: 0 }}>Only needed when setting up a shortcut. They contain your password, so don't share them.</p>
-            <div className="hintbox" style={{ marginBottom: 10 }}>
-              <b>Want a phone banner too (works in silent mode)?</b>
-              <ol>
-                <li>In a shortcut, after <b>Speak Text</b>, add <b>Get Dictionary Value</b>, key <b>note</b>, from <b>Contents of URL</b>.</li>
-                <li>Then add <b>Show Notification</b> with that value.</li>
-              </ol>
-            </div>
             {urls.map(([label, u]) => <CopyLink key={u} label={label} text={base + u} />)}
           </div>}
+        </div>
+
+        <div className="card">
+          <button className="row-between plain" onClick={() => setAi(!ai)}><h2 className="h2">Privacy: what leaves the app</h2><span className="chev">{ai ? '▾' : '›'}</span></button>
+          {ai && <>
+            <p style={{ margin: '12px 0 4px' }}><Tag ai /> When you plan: project names, task names, what you type in the plan box, your usual wake and sleep times. When you tap Make steps: those goals. At the end of the day: your wins.</p>
+            <p style={{ margin: '8px 0 0' }}><Tag /> Name, mission, notes, ideas, distractions, courage log and sleep log. Never sent to Gemini.</p>
+            <p className="hint">Gemini's free tier may use what it gets to improve Google's products.</p>
+          </>}
         </div>
       </div>
     </div>
   );
 }
 
-function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice, api }) {
+function GoalsCard({ state, today, commit, api, load, setToast }) {
+  const [text, setText] = useState('');
+  const [term, setTerm] = useState('short');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const goals = state.goals || [];
+  const tasks = state.goalTasks || [];
+  const open = goals.filter((g) => !g.done);
+  const bare = open.filter((g) => !tasks.some((t) => t.goalId === g.id));
+  const setGoal = (id, p) => commit({ goals: goals.map((g) => (g.id === id ? { ...g, ...p } : g)) });
+  const add = () => { if (!text.trim()) return; commit({ goals: [...goals, newGoal(uid(), text.trim(), term, today)] }); setText(''); };
+  async function make(ids) {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api('/api/goals', { method: 'POST', body: JSON.stringify({ ids }) });
+      await load();
+      setMsg({ ok: true, text: `Made ${r.tasks} small tasks${r.added ? `, ${r.added} already in your days` : ''}. See them in Plan → Goal tasks.` });
+    } catch (e) { setMsg({ ok: false, text: /too few|Add a goal/.test(e.message) ? e.message : "The AI didn't answer this time. Your goals are safe. Try again in a minute." }); }
+    setBusy(false);
+  }
+  return (
+    <section className="card">
+      <div className="row-between"><h2 className="h2">Goals</h2><Tag ai /></div>
+      <p className="hint" style={{ marginTop: 4 }}>Coach breaks each goal into small tasks and puts 1 or 2 into your day when there's room. A goal goes to the AI only when you tap Make steps, so keep private details out.</p>
+      {['short', 'long'].map((tm) => (
+        <div key={tm}>
+          <p className="lbl" style={{ margin: '16px 0 0' }}>{TERMS[tm].name} · {TERMS[tm].hint}</p>
+          {open.filter((g) => g.term === tm).map((g) => {
+            const mine = tasks.filter((t) => t.goalId === g.id && !t.perWeek);
+            const has = tasks.some((t) => t.goalId === g.id);
+            return (
+              <div key={g.id} className="task">
+                <div className="task-top">
+                  <Box on={false} onClick={() => { setGoal(g.id, { done: true }); setToast({ text: `Goal reached: ${g.text} 🎉`, undo: () => setGoal(g.id, { done: false }) }); }} />
+                  <div className="task-text">{g.text}<div className="hint" style={{ margin: '3px 0 0' }}>By {dateLabel(g.due)}{has ? ` · ${mine.filter((t) => t.done).length} of ${mine.length} steps done` : ' · no steps yet'}</div></div>
+                </div>
+                <div className="acts">
+                  <button className={`act ${has ? '' : 'gold'}`} disabled={busy} onClick={() => (!has || confirm('Replace the unfinished steps with new ones?')) && make([g.id])}>✦ {has ? 'New steps' : 'Make steps'}</button>
+                  <button className="act" onClick={() => { const to = tm === 'short' ? 'long' : 'short'; setGoal(g.id, { term: to, due: addDays(today, TERMS[to].days) }); }}>{tm === 'short' ? 'To long-term' : 'To short-term'}</button>
+                  <button className="act dim" onClick={() => confirm('Delete this goal and its tasks?') && commit({ goals: goals.filter((x) => x.id !== g.id), goalTasks: tasks.filter((t) => t.goalId !== g.id) })}>Delete</button>
+                </div>
+              </div>
+            );
+          })}
+          {!open.some((g) => g.term === tm) && <p className="hint" style={{ marginLeft: 4 }}>None yet.</p>}
+        </div>
+      ))}
+      {bare.length > 1 && <button className="btn ai" style={{ width: '100%', marginTop: 12 }} disabled={busy} onClick={() => make(bare.slice(0, 6).map((g) => g.id))}>{busy ? 'Thinking… about 20 seconds' : `✦ Make steps for ${bare.length > 6 ? 'the first 6' : `all ${bare.length}`} goals`}</button>}
+      {busy && bare.length <= 1 && <p className="hint">Thinking… about 20 seconds.</p>}
+      {msg && <p className={msg.ok ? 'okmsg' : 'err'} style={{ margin: '10px 0 0' }}>{msg.text}</p>}
+      <label>Add a goal</label>
+      <div className="seg" style={{ marginBottom: 8 }}>
+        {['short', 'long'].map((tm) => <button key={tm} className={term === tm ? 'on' : ''} onClick={() => setTerm(tm)}>{TERMS[tm].name} ({TERMS[tm].hint})</button>)}
+      </div>
+      <Field value={text} onChange={setText} placeholder={term === 'short' ? 'e.g. Get 10 people to try my app' : 'e.g. 3 paying customers'} onEnter={add} />
+      {text.trim() && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={add}>Add goal</button>}
+    </section>
+  );
+}
+
+function IdeasCard({ state, commit, setToast }) {
+  const [idea, setIdea] = useState('');
+  const ideas = state.ideas || [];
+  const park = () => { if (!idea.trim()) return; commit({ ideas: [{ id: uid(), text: idea.trim(), created: Date.now() }, ...ideas] }); setIdea(''); };
+  return (
+    <section className="card">
+      <div className="row-between"><h2 className="h2">Ideas</h2><Tag /></div>
+      <p className="hint" style={{ marginTop: 4 }}>Park new ideas here so they don't pull you off your goals.</p>
+      <Field value={idea} onChange={setIdea} placeholder="Park an idea…" onEnter={park} />
+      {idea.trim() && <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={park}>Park it</button>}
+      {ideas.map((i) => (
+        <div key={i.id} className="task">
+          <div className="task-text">{i.text}</div>
+          <div className="acts" style={{ paddingLeft: 0 }}>
+            <button className="act" onClick={() => { commit({ ideas: ideas.filter((x) => x.id !== i.id), inbox: [...state.inbox, { id: uid(), text: i.text, done: false, created: Date.now() }] }); setToast('Moved to Plan → Other tasks'); }}>Make it a task</button>
+            <button className="act dim" onClick={() => commit({ ideas: ideas.filter((x) => x.id !== i.id) })}>Delete</button>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function YouTab({ state, today, load, setToast, commit, editRoutine, keyVal, voice, toggleVoice, api }) {
   const [p, setP] = useState({ ...state.profile, projects: [0, 1, 2].map((i) => state.profile.projects?.[i] || '') });
   const [saved, setSaved] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -1374,31 +1704,28 @@ function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice
     <>
       <div className="row-between"><h1 className="h1">You</h1><button className="btn ghost xs" onClick={() => setSettings(true)}>⚙ Settings</button></div>
 
+      <GoalsCard {...{ state, today, commit, api, load, setToast }} />
+
       <section className="card">
         <label>Name</label><input value={p.name} onChange={set('name')} />
 
         <LabelRow ai>Active projects (max 3)</LabelRow>
-        <p className="hint" style={{ marginTop: 0 }}>Only these names go to the AI, so it knows what matters. New ideas go to Plan → Ideas.</p>
+        <p className="hint" style={{ marginTop: 0 }}>Only these names go to the AI, so it knows what matters. New ideas go to Ideas below.</p>
         <div className="stack">
           {[0, 1, 2].map((i) => <input key={i} value={p.projects[i]} onChange={setProj(i)} placeholder={`Project ${i + 1}${i ? ' (optional)' : ''}`} />)}
         </div>
 
         <LabelRow pv>Mission</LabelRow>
-        <p className="hint" style={{ marginTop: 0 }}>Why you're doing all this. Coach reads it back to you sometimes. The AI never sees it.</p>
+        <p className="hint" style={{ marginTop: 0 }}>Your reason why. It shows on the "urge" screen, and the voice reminds you of it now and then. Never sent to the AI.</p>
         <Field area value={p.mission} onChange={set('mission')} tall={150} />
-
-        <LabelRow pv>Goals</LabelRow>
-        <p className="hint" style={{ marginTop: 0 }}>Big things for the next few months, most important first. Just for you.</p>
-        <Field area value={p.goals} onChange={set('goals')} tall={230} />
-
-        <div className="row">
-          <div style={{ flex: 1 }}><label>Wake up</label><input type="time" value={p.wake} onChange={set('wake')} /></div>
-          <div style={{ flex: 1 }}><label>Sleep</label><input type="time" value={p.sleep} onChange={set('sleep')} /></div>
+        <div className="toggle" style={{ marginTop: 10 }}>
+          <div><b>Let the natural voice say it</b><div className="hint">{p.missionVoice ? 'On. The sentence is sent to Cloudflare to be spoken.' : "Off. Only the phone's own voice says it, so you'll rarely hear it."}</div></div>
+          <button className={`sw ${p.missionVoice ? 'on' : ''}`} aria-label="Let the natural voice say my mission" onClick={() => { const v = !p.missionVoice; setP({ ...p, missionVoice: v }); commit({ profile: { missionVoice: v } }); }} />
         </div>
 
         <LabelRow pv>Notes for yourself</LabelRow>
         <Field area value={p.idealDay} onChange={set('idealDay')} placeholder="e.g. I focus best in the morning. Evenings are for going out." />
-        <button className="btn primary big" style={{ marginTop: 16 }} onClick={() => { commit({ profile: { ...p, projects: p.projects.map((x) => x.trim()).filter(Boolean).slice(0, 3) } }); setSaved(true); }}>{saved ? 'Saved ✓' : 'Save'}</button>
+        <button className="btn primary big" style={{ marginTop: 16 }} onClick={() => { commit({ profile: { name: p.name, mission: p.mission, idealDay: p.idealDay, projects: p.projects.map((x) => x.trim()).filter(Boolean).slice(0, 3) } }); setSaved(true); }}>{saved ? 'Saved ✓' : 'Save'}</button>
       </section>
 
       <section className="card">
@@ -1417,7 +1744,9 @@ function YouTab({ state, commit, editRoutine, ladder, keyVal, voice, toggleVoice
         {!routines.length && <p className="hint">Nothing yet. Tap + Add, e.g. "Gym, 11 AM, Mon–Sat".</p>}
       </section>
 
-      {settings && <Settings {...{ state, commit, ladder, keyVal, voice, toggleVoice, api }} onClose={() => setSettings(false)} />}
+      <IdeasCard {...{ state, commit, setToast }} />
+
+      {settings && <Settings {...{ state, commit, keyVal, voice, toggleVoice, api }} onClose={() => setSettings(false)} />}
     </>
   );
 }

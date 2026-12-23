@@ -1,6 +1,7 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, locate, spokenTime, isQuiet, closeFocus, materialize } from '@/lib/coach';
+import { styleLine } from '@/lib/styles';
+import { styleKey, now, locate, spokenTime, isQuiet, closeFocus, materialize } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
 // "Hey Siri, Done": marks the current block done and says what's next.
@@ -19,7 +20,7 @@ async function handle(req) {
     if (f.src === 'inbox') { const t = state.inbox.find((x) => x.id === f.id); if (t) t.done = true; day.extraDone = (day.extraDone || 0) + 1; }
     else { const b = day.blocks.find((x) => x.id === f.id); if (b) b.done = true; }
     await saveState(state);
-    return reply(`Done: ${f.title}. ${mins} minutes of real work. That's a rep. ${day.focusMins} minutes today.`);
+    return reply(`Done: ${f.title}. ${mins} minutes of real work. ${styleLine(styleKey(state.profile), 'done')} ${day.focusMins} minutes today.`);
   }
   const { current, next } = locate(day, n.mins);
   if (!current || current.done) {
@@ -28,7 +29,7 @@ async function handle(req) {
   current.done = true;
   await saveState(state);
   const left = day.blocks.filter((b) => !b.done).length;
-  return reply(`Done: ${current.title}. That's a rep.${next ? ` Next at ${spokenTime(next.start)}: ${next.title}.` : ''} ${left} blocks left today.`);
+  return reply(`Done: ${current.title}. ${styleLine(styleKey(state.profile), 'done')}${next ? ` Next at ${spokenTime(next.start)}: ${next.title}.` : ''} ${left} blocks left today.`);
 }
 export const GET = handle;
 export const POST = handle;

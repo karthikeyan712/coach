@@ -1,13 +1,14 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { now, pickTask, findTask, materialize, isQuiet, closeFocus } from '@/lib/coach';
+import { styleLine } from '@/lib/styles';
+import { styleKey, now, pickTask, findTask, materialize, isQuiet, closeFocus } from '@/lib/coach';
 export const dynamic = 'force-dynamic';
 
 // "Hey Siri, Start": picks ONE task (or the one you tapped: {src, id}) and starts a 10-minute focus. No AI.
 async function handle(req) {
   if (!authed(req)) return deny();
   const b = await body(req);
-  const mins = Math.min(90, Math.max(5, +b.mins || 10));
+  const mins = Math.min(60, Math.max(5, +b.mins || 10));
   const state = await loadState();
   const n = now();
   materialize(state, n.date);
@@ -23,7 +24,7 @@ async function handle(req) {
   day.focus = { ...task, startedAt: Date.now(), endsAt, mins };
   day.started = (day.started || 0) + 1;
   await saveState(state);
-  const say = `Starting ${task.title}. Just the first ${mins} minutes.${task.detail ? ` Start with: ${task.detail}.` : ''} Phone face down. Go.`;
+  const say = `${styleLine(styleKey(state.profile), 'start', { t: task.title })}${task.detail ? ` Start with: ${task.detail}.` : ''}`;
   return Response.json({ say: isQuiet(state) ? '' : say, note: say, focus: day.focus, quiet: isQuiet(state) ? 'yes' : 'no' });
 }
 export const GET = handle;
