@@ -1,6 +1,6 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { missionOf } from '@/lib/courage';
+import { stepOf, funProgress, funLine } from '@/lib/play';
 import { styleLine } from '@/lib/styles';
 import { styleKey, isAsleep, now, toMin, materialize, closeFocus, pickTask, nice12 } from '@/lib/coach';
 import { MAX_TASK } from '@/lib/goals';
@@ -33,8 +33,13 @@ export async function GET(req) {
     once(`fend:${f.startedAt}`, { title: '1 hour done ✓ Timer stopped', body: `${f.title}: 1 hour logged. Finished it? Tick it off in Coach. Then take a break.` });
   }
 
+  // Work done: time for fun. Said once a day.
+  const prog = funProgress(day);
+  if (prog.earned && !day.fun?.told && !day.focus && n.mins >= 12 * 60) once('fun', { title: 'You earned it 🎉 Time for fun', body: funLine(style, prog), url: '/?tab=play' });
+  const playing = !!day.fun?.on; // Play mode: task banners are off
+
   // 2. A planned task is starting now (cron runs every 5 min, so look back 6).
-  for (const b of day.blocks || []) {
+  for (const b of playing ? [] : day.blocks || []) {
     const s = toMin(b.start);
     if (!b.done && !b.skipped && s <= n.mins && n.mins - s < 6 && !(f && f.id === b.id)) {
       once(`start:${b.id}`, { title: `${b.important ? '★ ' : ''}Now: ${b.title}`, body: `${nice12(b.start)} – ${nice12(b.end)}. ${b.detail ? `Start with: ${b.detail}.` : styleLine(style, 'push')}` });
@@ -56,25 +61,25 @@ export async function GET(req) {
 
   // 4. Nothing started: 11 AM, or 90 minutes after you woke up if that's later.
   const nudge = Math.max(11 * 60, day.wokeAt ? toMin(day.wokeAt) + 90 : 0);
-  if (!(day.started > 0) && !f && n.mins >= nudge && n.mins < nudge + 30) {
+  if (!playing && !(day.started > 0) && !day.blocks.some((b) => b.done) && !f && n.mins >= nudge && n.mins < nudge + 30) {
     const t = pickTask(state, n.date, n.mins);
     once('nostart', { title: 'Nothing started yet today', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
   }
 
-  // 5. Courage: at the time you picked (or 5 PM), then one "did you do it?".
-  const c = day.courage?.[0];
-  if (c && !c.done && !c.froze) {
-    const m = missionOf(c, state.courageLevel);
-    const at = c.at ? toMin(c.at) : 17 * 60;
-    if (c.goAt) {
-      const since = Date.now() - c.goAt;
-      if (since >= 15 * 60000 && since < 60 * 60000) once(`cgo:${c.goAt}`, { title: 'So? Did you do it?', body: 'Did it or froze, both are fine. Tap to log it.', url: '/?tab=courage' });
-    } else if (n.mins >= at && n.mins - at < 30) {
-      once(`courage:${at}`, { title: `Courage time: ${m.text}`, body: m.say ? `Say: ${m.say}` : styleLine(style, 'courage'), url: '/?tab=courage' });
-    } else if (c.at && n.mins - at >= 45 && n.mins - at < 75) {
-      once(`courage2:${at}`, { title: 'Did you do your courage rep?', body: 'Not yet? There is still time today. Two minutes.', url: '/?tab=courage' });
-    }
+  // 5. The dare: at the time you picked (or 5 PM), then one "did you do it?".
+  const step = stepOf(state);
+  const d = day.dare || {};
+  const url = '/?tab=play';
+  if (d.goAt) {
+    const since = Date.now() - d.goAt;
+    if (since >= 20 * 60000 && since < 60 * 60000) once(`cgo:${d.goAt}`, { title: 'So? How did it go?', body: 'Did it or froze, both are fine. Tap to log it.', url });
+  } else if (!d.done && (d.at || !step.home)) {
+    const at = d.at ? toMin(d.at) : 17 * 60;
+    if (n.mins >= at && n.mins - at < 30) once(`dare:${at}`, step.private ? { title: 'Your next step is ready', body: styleLine(style, 'courage'), url } : { title: `Dare time: ${step.text}`, body: step.say ? `Say: ${step.say}` : styleLine(style, 'courage'), url });
   }
+
+  // 6. Mystery Saturday.
+  if (new Date(`${n.date}T12:00:00Z`).getUTCDay() === 6 && state.mystery?.date !== n.date && n.mins >= 16 * 60 + 30 && n.mins < 17 * 60) once('mystery', { title: '✉️ Mystery Saturday', body: 'Your first envelope is ready. Open it when you can leave in an hour.', url });
   return finish();
 
   async function finish() {
@@ -85,6 +90,7 @@ export async function GET(req) {
     const fresh = await loadState();
     fresh.pushLog = log;
     fresh.push = state.push;
+    if (out.some((m) => m.tag === 'fun') && fresh.days[n.date]) fresh.days[n.date].fun = { ...(fresh.days[n.date].fun || {}), pushed: true };
     if (f0 && !day.focus && fresh.days[n.date]?.focus?.startedAt === f0.startedAt) closeFocus(fresh.days[n.date]);
     await saveState(fresh);
     return Response.json({ ok: true, sent, nudges: out.map((m) => m.title) });

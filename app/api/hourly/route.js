@@ -1,6 +1,6 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { missionOf } from '@/lib/courage';
+import { stepOf } from '@/lib/play';
 import { styleLine } from '@/lib/styles';
 import { styleKey, spokenNow, now, locate, isQuiet, materialize, toMin } from '@/lib/coach';
 import { silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
@@ -9,22 +9,23 @@ export const dynamic = 'force-dynamic';
 // What should the hourly check say right now? Empty text = stay silent.
 //  - a task is on now, or a focus session is running -> the usual "right now" line
 //  - 3:00-3:30 PM and nothing started today -> a nudge to start
-//  - 5:00-5:30 PM and the courage rep is open -> the rep
+//  - 5:00-5:30 PM and today's dare is open -> the dare
 //  - 6-11 PM, all tasks finished for the day, no review yet -> "day's done, do your review"
 function hourlyText(state, n) {
   if (isQuiet(state)) return '';
   const day = state.days[n.date];
+  // Play mode: no task talk. Only the dare, between 4 and 10 PM.
+  const step = stepOf(state);
+  const open = !day?.dare?.done && !step.home;
+  const dareText = `${styleLine(styleKey(state.profile), 'courage', { seed: n.mins / 30 })} ${step.private ? 'Open Play for your next step.' : `Your dare: ${step.text}`}`;
+  const dareTime = (a, b) => open && n.mins >= a && n.mins < b;
+  if (day?.fun?.on) return dareTime(16 * 60, 22 * 60) ? dareText : '';
   const { current, last } = locate(day, n.mins);
   if (day?.focus || (current && !current.done)) return spokenNow(state);
-  if (!(day?.started > 0) && n.mins >= 15 * 60 && n.mins < 15 * 60 + 30) {
+  if (!(day?.started > 0) && !day?.blocks?.some((b) => b.done) && n.mins >= 15 * 60 && n.mins < 15 * 60 + 30) {
     return `It's three o'clock and you haven't started anything today. Open Coach, tap Start, and do ten minutes. That's all.`;
   }
-  // 5:00-5:30 PM: the courage rep, if it's still open.
-  const c = day?.courage?.[0];
-  if (c && !c.done && !c.froze && n.mins >= 17 * 60 && n.mins < 17 * 60 + 30) {
-    const m = missionOf(c, state.courageLevel);
-    return `${styleLine(styleKey(state.profile), 'courage', { seed: n.mins / 30 })} Your courage rep: ${m.text}`;
-  }
+  if (dareTime(17 * 60, 17 * 60 + 30)) return dareText;
   if ((day?.blocks || []).length && last && n.mins >= toMin(last.end) && n.mins >= 18 * 60 && n.mins < 23 * 60 && !day.review) return spokenNow(state);
   return '';
 }

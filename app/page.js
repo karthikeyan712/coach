@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
-import { COURAGE, missionOf } from '@/lib/courage';
+import { PATH, STEPS, LINES, HEAT, HEAT_NAMES, SIGNS, DICE, SEALED, stepOf, chapterStart, rollDice, newMystery, funProgress, funLine } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
 
 const TZ = 'Asia/Kolkata';
@@ -23,7 +23,7 @@ const dateLabel = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('en
 function nice(hm) { if (!hm) return ''; let [h, m] = hm.split(':').map(Number); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(m).padStart(2, '0')} ${ap}`; }
 const range = (b) => `${nice(b.start)} – ${nice(b.end)}`;
 const sortBlocks = (bs) => (bs || []).slice().sort((a, b) => toMin(a.start) - toMin(b.start));
-const emptyDay = (date) => ({ date, blocks: [], courage: [], bigThree: [], briefing: '' });
+const emptyDay = (date) => ({ date, blocks: [], bigThree: [], briefing: '' });
 
 const DAY_BTNS = [[1, 'M'], [2, 'T'], [3, 'W'], [4, 'T'], [5, 'F'], [6, 'S'], [0, 'S']];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -113,6 +113,8 @@ async function speak(text) {
   }
   speakDevice(text, p);
 }
+// Private lines: only ever the phone's own voice, never sent anywhere.
+function speakPrivate(text) { followSlider(); ++speakId; stopSpeaking(); speakDevice(text, { rate: 0.95, pitch: 1, ...voicePrefs() }); }
 function speakDevice(text, p) {
   if (!window.speechSynthesis) return;
   window.speechSynthesis.cancel();
@@ -372,7 +374,7 @@ export default function App() {
   useEffect(() => {
     if (!key) return;
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t) { setTab(t); window.history.replaceState(null, '', '/'); }
+    if (t) { setTab(t === 'courage' ? 'play' : t); window.history.replaceState(null, '', '/'); }
     opened();
   }, [key, opened]);
   useEffect(() => {
@@ -396,7 +398,7 @@ export default function App() {
   const say = (t) => { if (!silent) speak(t); };
 
   useEffect(() => {
-    if (!voice || !current || silent) return;
+    if (!voice || !current || silent || state?.days?.[today]?.fun?.on) return;
     if (lastSpoken.current === current.id) return;
     lastSpoken.current = current.id;
     speak(`It's ${nice(tick.hm)}. ${line('open', current.title)} ${current.detail ? `Start with: ${current.detail}.` : ''}`);
@@ -425,9 +427,9 @@ export default function App() {
       if (patch.ideas) st.ideas = patch.ideas;
       if (patch.settings) st.settings = { ...st.settings, ...patch.settings };
       if (patch.profile) st.profile = { ...st.profile, ...patch.profile };
-      if (typeof patch.courageLevel === 'number') st.courageLevel = Math.min(10, Math.max(1, patch.courageLevel));
+      if (typeof patch.playStep === 'number') st.playStep = patch.playStep;
+      if ('mystery' in patch) st.mystery = patch.mystery;
       if (patch.courageLog) st.courageLog = patch.courageLog;
-      if (typeof patch.courageTries === 'number') st.courageTries = patch.courageTries;
       return { ...x, state: st };
     });
     await api('/api/state', { method: 'PUT', body: JSON.stringify(patch) }).catch((e) => setErr(e.message));
@@ -458,6 +460,15 @@ export default function App() {
     commit({ days: [{ ...d, blocks: sortBlocks([...d.blocks, ...placed]) }] });
     setToast(`Added to ${date === today ? 'today' : 'tomorrow'} at ${nice(placed[0].start)}`);
   };
+  // Work done for the day: Coach says so once and offers Play mode.
+  const playing = !!state?.days?.[today]?.fun?.on;
+  const prog = funProgress(state?.days?.[today]);
+  const earned = prog.earned && !state?.days?.[today]?.fun?.told && !state?.days?.[today]?.focus && !asleep && tick.mins >= 12 * 60;
+  const setFun = (on) => { patchDay(today, { fun: { ...(dayOf(today).fun || {}), told: true, on } }); setTab(on ? 'play' : 'now'); };
+  const [party, setParty] = useState(false);
+  useEffect(() => { if (earned) { setParty(true); say(funLine(coach, prog)); } }, [earned]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wentPlay = useRef(false);
+  useEffect(() => { if (playing && !wentPlay.current) { wentPlay.current = true; setTab('play'); } }, [playing]);
   const sleepCall = async (action, extra = {}) => {
     try {
       const r = await api('/api/sleep', { method: 'POST', body: JSON.stringify({ action, ...extra }) });
@@ -564,7 +575,7 @@ export default function App() {
 
   const tDay = dayOf(today);
   const focus = tDay.focus;
-  const shared = { state, today, tomorrow, dayOf, tick, current, setBlock, setInbox, setTask, dropTask, removeBlock, editBlock, openNew, editRoutine, commit, patchDay, api, load, setErr, setTab, startTask, setRescue, say, setToast, line, coach, tickBlock, sleepCall, tickGoalTask, addGoalTask };
+  const shared = { state, today, tomorrow, dayOf, tick, current, setBlock, setInbox, setTask, dropTask, removeBlock, editBlock, openNew, editRoutine, commit, patchDay, api, load, setErr, setTab, startTask, setRescue, say, setToast, line, coach, tickBlock, sleepCall, tickGoalTask, addGoalTask, playing, setFun, prog };
 
   return (
     <>
@@ -581,14 +592,14 @@ export default function App() {
             {tab === 'now' && morning && <MorningCard m={morning} onClose={() => setMorning(null)} />}
             {tab === 'now' && <NowTab {...shared} />}
             {tab === 'plan' && <PlanTab {...shared} {...{ setEditing, showTomorrow, setShowTomorrow }} />}
-            {tab === 'courage' && <CourageTab {...shared} />}
+            {tab === 'play' && <PlayTab {...shared} />}
             {tab === 'review' && <ReviewView {...shared} goTomorrow={() => { setShowTomorrow(true); setTab('plan'); }} onBack={() => setTab('now')} />}
             {tab === 'you' && <YouTab {...shared} keyVal={key} {...{ voice, toggleVoice }} />}
           </div>
           <nav className="tabs">
             {[['now', 'Now', <><circle key="a" cx="12" cy="12" r="9" /><circle key="b" cx="12" cy="12" r="3" /></>],
               ['plan', 'Plan', <path key="a" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />],
-              ['courage', 'Courage', <path key="a" d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 1.5-2 .5-6 2-9.5z" />],
+              ['play', 'Play', <><path key="a" d="M4 5h16l-8 8z" /><path key="b" d="M12 13v7M8 20h8M8 9h8" /></>],
               ['you', 'You', <><circle key="a" cx="12" cy="8" r="4" /><path key="b" d="M4 21a8 8 0 0 1 16 0" /></>]].map(([id, l, icon]) => (
               <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{icon}</svg>{l}
@@ -596,6 +607,17 @@ export default function App() {
             ))}
           </nav>
         </>
+      )}
+      {party && !focus && (
+        <div className="party">
+          <div className="party-in">
+            <div style={{ fontSize: 64 }}>🎉</div>
+            <h1 className="focus-title">You earned it. Time for fun.</h1>
+            <p className="sub" style={{ lineHeight: 1.5 }}>{funLine(coach, prog)}</p>
+            <button className="btn gold start" onClick={() => { setParty(false); setFun(true); }}>Switch to Play mode</button>
+            <button className="btn ghost" style={{ width: '100%', marginTop: 10 }} onClick={() => { setParty(false); setFun(false); }}>Keep working a bit</button>
+          </div>
+        </div>
       )}
       {editing && <TaskEditor key={editing.block.id || 'new'} editing={editing} onSave={saveEdit} onDelete={deleteEdit} onClose={() => setEditing(null)} />}
       {toast && <div className="toast" onClick={() => setToast('')}><span>{toast.text || toast}</span>{toast.undo && <button className="undo" onClick={() => { toast.undo(); setToast(''); }}>{toast.label || 'Undo'}</button>}</div>}
@@ -627,7 +649,7 @@ function SilentSwitch({ settings, commit }) {
 }
 
 // ---------- NOW ----------
-function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall }) {
+function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall, playing, setFun }) {
   const day = dayOf(today);
   const blocks = sortBlocks(day.blocks);
   const [smaller, setSmaller] = useState(null);
@@ -644,7 +666,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   ][0];
   const finished = blocks.filter((b) => b.done).length + (day.extraDone || 0);
   const onBreak = day.breakUntil && day.breakUntil > Date.now();
-  const courage = day.courage?.[0];
+  const dare = stepOf(state);
   function notNow(t) {
     if (t.src === 'block') setTask(t, { skipped: true, skips: (t.block?.skips || 0) + 1 });
     else setTask(t, { snooze: today, skips: (t.task?.skips || 0) + 1 });
@@ -672,6 +694,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         <button className={`chip-btn ${day.mvd ? 'gold' : ''}`} onClick={() => patchDay(today, { mvd: !day.mvd })}>{day.mvd ? '🔋 Low-energy day · on' : '🔋 Low-energy day'}</button>
       </div>
 
+      {playing && <button className="banner calm playbar" onClick={() => setFun(false)}><span>🎉 Play mode is on. Tasks are quiet.</span><b>Back to work</b></button>}
       <h1 className="h1" style={{ marginTop: 14 }}>{greet}, {state.profile.name}</h1>
       <div className="stats">
         <div className="stat"><b style={{ color: 'var(--accent)' }}>{day.started || 0}</b><span>started today</span></div>
@@ -739,7 +762,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
           <button className="btn primary start" onClick={() => setTab('plan')}>Add a task →</button>
         </div>
       )}
-      {courage && <CourageSlide c={courage} state={state} line={line} open={() => setTab('courage')} />}
+      <DareSlide step={dare} dare={day.dare} line={line} open={() => setTab('play')} />
       </Swiper>
 
       {day.mvd ? (
@@ -747,7 +770,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
           <p className="lbl">Low-energy day · just these 3</p>
           <div className="mvd"><span>1</span>{hero ? hero.title : 'One important task'}</div>
           <div className="mvd"><span>2</span>Eat, shower, 20-minute walk</div>
-          <div className="mvd"><span>3</span>{courage ? courage.text : 'One small courage rep'}</div>
+          <div className="mvd"><span>3</span>{dare.private ? 'Your next Play step' : dare.text}</div>
           <p className="hint" style={{ marginTop: 10 }}>Done these three? The day counts. Everything else is a bonus.</p>
         </div>
       ) : (
@@ -791,7 +814,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   );
 }
 
-// Two cards side by side: the task, then your courage rep. Shows the second one by itself once, until you touch it.
+// Two cards side by side: the task, then your dare. Shows the second one by itself once, until you touch it.
 let swipedOnce = false;
 function Swiper({ children }) {
   const box = useRef(null);
@@ -810,18 +833,17 @@ function Swiper({ children }) {
       <div className="swiper" ref={box} onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
         {slides.map((c, i) => <div className="slide" key={i}>{c}</div>)}
       </div>
-      {slides.length > 1 && <div className="dots">{['Task', 'Courage'].map((l, i) => <button key={l} className={at === i ? 'on' : ''} onClick={() => go(i)}>{l}</button>)}</div>}
+      {slides.length > 1 && <div className="dots">{['Task', 'Play'].map((l, i) => <button key={l} className={at === i ? 'on' : ''} onClick={() => go(i)}>{l}</button>)}</div>}
     </div>
   );
 }
-function CourageSlide({ c, state, line, open }) {
-  const m = missionOf(c, state.courageLevel);
+function DareSlide({ step, dare = {}, line, open }) {
   return (
     <div className="hero brave">
-      <div className="hero-top"><span className="hero-k">{c.done ? 'COURAGE REP DONE ✓' : 'COURAGE REP'}</span><button className="speak" aria-label="Read it out" onClick={() => speak(`${line('courage')} ${m.text}`)}>🔊</button></div>
-      <h2 className="hero-title">{m.text}</h2>
-      {m.say && <p className="hero-detail"><span>Say:</span> {m.say}</p>}
-      <button className="btn gold start" onClick={open}>{c.done ? 'See your progress' : c.at ? `Set for ${nice(c.at)} · open` : "I'm going to do it →"}</button>
+      <div className="hero-top"><span className="hero-k">{dare.done ? 'DARE DONE ✓' : 'TODAY\'S DARE'}</span>{!step.private && <button className="speak" aria-label="Read it out" onClick={() => speak(`${line('courage')} ${step.text}`)}>🔊</button>}</div>
+      <h2 className="hero-title">{step.private ? 'Your next step is waiting in Play.' : step.text}</h2>
+      {step.say && !step.private && <p className="hero-detail"><span>Say:</span> {step.say}</p>}
+      <button className="btn gold start" onClick={open}>{dare.done ? 'One more? Open Play' : dare.at ? `Set for ${nice(dare.at)} · open` : "I'm in →"}</button>
     </div>
   );
 }
@@ -1239,119 +1261,274 @@ function GoalTasks({ state, today, tomorrow, commit, setTab, tickGoalTask, addGo
   );
 }
 
-// ---------- COURAGE ----------
+// ---------- PLAY ----------
 const FEAR = [[1, '😌'], [2, '🙂'], [3, '😬'], [4, '😨'], [5, '😱']];
 function FearPick({ value, onPick }) {
   return <div className="moods">{FEAR.map(([v, e]) => <button key={v} className={`mood ${value === v ? 'on' : ''}`} onClick={() => onPick(v)}><span style={{ fontSize: 24 }}>{e}</span>{v}</button>)}</div>;
 }
-function CourageTab({ state, today, dayOf, tick, commit, say, line, setToast, sleepCall }) {
+// The path: one small step at a time. Finishing one opens the next.
+function PathCard({ state, today, dayOf, tick, commit, say, line, setToast }) {
   const day = dayOf(today);
-  const c = day.courage?.[0] || {};
-  const lvl = state.courageLevel || 1;
-  const tries = state.courageTries || 0;
-  const m = missionOf(c, lvl) || { text: '', say: '', tip: '' };
-  const [step, setStep] = useState(c.goAt && !c.done && !c.froze ? 'go' : ''); // '' | 'before' | 'go' | 'after'
+  const d = day.dare || {};
+  const at = Math.min(STEPS.length - 1, state.playStep || 0);
+  const m = stepOf(state);
+  const mini = !!d.small;
+  const [step, setStep] = useState(d.goAt ? 'go' : '');
   const log = state.courageLog || [];
-  const setC = (p, more = {}) => commit({ days: [{ ...day, courage: [{ ...c, ...p }] }], ...more });
-  const list = COURAGE[(c.lvl || lvl) - 1] || COURAGE[0];
-  const swap = () => { const i = ((Number.isInteger(c.i) ? c.i : 0) + 1) % list.length; setC({ i, lvl: c.lvl || lvl, text: list[i].text, at: c.at || null }); };
-  const setLevel = (n) => commit({ courageLevel: n, courageTries: 0, days: [{ ...day, courage: [{ id: uid(), lvl: n, i: 0, text: COURAGE[n - 1][0].text, done: false }] }] });
+  const setD = (p, more = {}) => commit({ days: [{ ...day, dare: { ...d, ...p } }], ...more });
+  const read = (t) => (m.private ? speakPrivate(t) : speak(t));
+  const times = [['11:00', 'Morning'], ['14:00', 'Afternoon'], ['19:00', 'Evening']].filter(([t]) => toMin(t) > tick.mins);
 
   function go(before) {
-    setC({ before, goAt: Date.now() });
+    setD({ before, goAt: Date.now() });
     setStep('go');
-    say(`${line('courage')} ${m.say ? `Say: ${m.say}` : ''} Three. Two. One. Go.`);
+    if (!m.private) say(`${line('courage')} Three. Two. One. Go.`);
   }
-  function did(after) {
-    const n = tries + 1;
-    const up = n >= 5 && lvl < COURAGE.length;
-    const entry = { date: today, text: m.text, lvl: c.lvl || lvl, before: c.before || null, after, did: true };
-    setC({ done: true, after, goAt: null }, { courageLog: [...log, entry], courageTries: up ? 0 : n, ...(up ? { courageLevel: lvl + 1 } : {}) });
+  function did(after = null) {
+    const last = at >= STEPS.length - 1;
+    commit({
+      days: [{ ...day, dare: { done: (d.done || 0) + 1 } }],
+      courageLog: [...log, { date: today, text: mini ? m.small : m.text, step: at, before: d.before || null, after, did: true }],
+      ...(mini || last ? {} : { playStep: at + 1 }),
+    });
     setStep('');
-    const text = up ? `Level up! You're on level ${lvl + 1} from tomorrow.` : c.before > after ? `You expected ${c.before}, it was ${after}. Remember that.` : 'You did it. That is the rep.';
+    const text = d.before && after && d.before > after ? `You expected ${d.before}, it was ${after}. Remember that.` : mini ? 'Good. Now the real one is easier.' : 'Done. Next step is open.';
     setToast(text); say(`${line('done')} ${text}`);
   }
   function froze() {
-    const i = lvl === 1 ? ((c.i || 0) + 1) % 3 : 0;
-    const easier = Math.max(1, (c.lvl || lvl) - 1);
-    const next = COURAGE[easier - 1][i];
-    commit({ courageLog: [...log, { date: today, text: m.text, lvl: c.lvl || lvl, before: c.before || null, did: false }], days: [{ ...day, courage: [{ id: uid(), lvl: easier, i, text: next.text, done: false }] }] });
+    commit({ days: [{ ...day, dare: { ...d, goAt: null, before: null, small: true } }], courageLog: [...log, { date: today, text: m.text, step: at, before: d.before || null, did: false }] });
     setStep('');
-    setToast('Logged. You went there, and that counts. Here is a smaller one.');
+    setToast('You went there, that counts. Here is a smaller one.');
   }
-  const again = () => { const i = ((c.i || 0) + 1) % list.length; setC({ done: false, froze: false, goAt: null, before: null, after: null, at: null, i, text: list[i].text }); };
+  const move = (n) => { commit({ playStep: Math.max(0, Math.min(STEPS.length - 1, at + n)), days: [{ ...day, dare: { done: d.done || 0 } }] }); setStep(''); };
 
+  return (
+    <div className="hero brave">
+      {step === 'before' ? (
+        <>
+          <span className="hero-k">HOW SCARY DOES IT FEEL?</span>
+          <h2 className="hero-title">{mini ? m.small : m.text}</h2>
+          <FearPick onPick={go} />
+          <p className="hint">Tap a number and move within 3 seconds.</p>
+        </>
+      ) : step === 'go' ? (
+        <>
+          <span className="hero-k">GO. PHONE IN POCKET.</span>
+          <h2 className="hero-title">{m.say && !mini ? `"${m.say}"` : mini ? m.small : m.text}</h2>
+          <p className="hero-detail">{m.tip}</p>
+          <button className="btn gold start" onClick={() => setStep('after')}>I did it</button>
+          <button className="btn gold-ghost" style={{ width: '100%', marginTop: 8 }} onClick={froze}>I froze. Give me a smaller one</button>
+          <p className="hint">Awkward or a "no" still counts as done.</p>
+        </>
+      ) : step === 'after' ? (
+        <>
+          <span className="hero-k">HOW SCARY WAS IT REALLY?</span>
+          <h2 className="hero-title">You did it. Be honest.</h2>
+          <FearPick onPick={did} />
+        </>
+      ) : (
+        <>
+          <div className="hero-top"><span className="hero-k">STEP {at + 1} OF {STEPS.length} · {m.chapter.toUpperCase()}</span><button className="speak" aria-label="Read it out" onClick={() => read(`${mini ? m.small : m.text} ${m.say && !mini ? `Say: ${m.say}` : ''}`)}>🔊</button></div>
+          {d.done > 0 && <p className="okmsg" style={{ margin: '12px 0 0' }}>{d.done} done today ✓ This one can wait till tomorrow.</p>}
+          <h2 className="hero-title">{mini ? m.small : m.text}</h2>
+          {!mini && m.say && <p className="hero-detail"><span>Say:</span> "{m.say}"</p>}
+          {!mini && <p className="hint">{m.tip}</p>}
+          <button className="btn gold start" onClick={() => (m.home ? did() : setStep('before'))}>{m.home ? 'Done ✓' : "I'm going now"}</button>
+          {!m.home && (
+            <>
+              <p className="lbl" style={{ margin: '16px 0 8px' }}>Not now? Pick when</p>
+              <div className="row">
+                {times.map(([t, l]) => <button key={t} className={`pill ${d.at === t ? 'gold' : ''}`} onClick={() => { setD({ at: t }); setToast(`Set. I'll remind you at ${nice(t)}.`); }}>{l} · {nice(t)}</button>)}
+                <input type="time" className="timepill" aria-label="Other time" value={d.at || ''} onChange={(e) => setD({ at: e.target.value || null })} />
+              </div>
+            </>
+          )}
+          <div className="row-between"><button className="link" disabled={!at} onClick={() => move(-1)}>← Back one</button><button className="link" disabled={at >= STEPS.length - 1} onClick={() => move(1)}>Skip this step →</button></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PlayTab(props) {
+  const { state, today, dayOf, tick, commit, setToast, playing, setFun, prog, patchDay } = props;
+  const day = dayOf(today);
+  const log = state.courageLog || [];
+  const at = Math.min(STEPS.length - 1, state.playStep || 0);
+  const here = stepOf(state).ci;
+  const [map, setMap] = useState(false);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   const both = log.filter((e) => e.did && e.before && e.after);
   const avg = (k) => (both.reduce((x, e) => x + e[k], 0) / both.length).toFixed(1);
   const total = log.filter((e) => e.did).length;
-  const times = [['11:00', 'Morning'], ['14:00', 'Afternoon'], ['18:30', 'Evening']].filter(([t]) => toMin(t) > tick.mins);
-
   return (
     <>
-      <div className="row-between"><h1 className="h1">Courage</h1><span className="hint">Level {lvl} of {COURAGE.length}</span></div>
-
-      <div className="hero brave">
-        {step === 'before' ? (
-          <>
-            <span className="hero-k">HOW SCARY DOES IT FEEL?</span>
-            <h2 className="hero-title">{m.text}</h2>
-            <FearPick onPick={go} />
-            <p className="hint">Tap a number and go. Don't sit with it: walk within 3 seconds.</p>
-          </>
-        ) : step === 'go' ? (
-          <>
-            <span className="hero-k">GO NOW. PHONE IN POCKET.</span>
-            <h2 className="hero-title">{m.say ? `"${m.say}"` : m.text}</h2>
-            <p className="hero-detail">{m.tip}</p>
-            <button className="btn gold start" onClick={() => setStep('after')}>I did it</button>
-            <button className="btn gold-ghost" style={{ width: '100%', marginTop: 8 }} onClick={froze}>I froze. Give me a smaller one</button>
-            <p className="hint">Awkward or ignored still counts as doing it. I'll ask you in 15 minutes.</p>
-          </>
-        ) : step === 'after' ? (
-          <>
-            <span className="hero-k">HOW SCARY WAS IT REALLY?</span>
-            <h2 className="hero-title">You did it. Now be honest.</h2>
-            <FearPick onPick={did} />
-          </>
-        ) : c.done ? (
-          <>
-            <span className="hero-k">DONE TODAY ✓</span>
-            <h2 className="hero-title">{m.text}</h2>
-            {c.before && c.after ? <p className="hero-detail">You expected <b>{c.before}</b>. It was <b>{c.after}</b>.</p> : null}
-            <button className="btn gold-ghost" style={{ width: '100%', marginTop: 14 }} onClick={again}>One more while I'm brave</button>
-          </>
-        ) : (
-          <>
-            <div className="hero-top"><span className="hero-k">TODAY'S REP</span><button className="speak" aria-label="Read it out" onClick={() => speak(`${line('courage')} ${m.text}`)}>🔊</button></div>
-            <h2 className="hero-title">{m.text}</h2>
-            {m.say && <p className="hero-detail"><span>Say:</span> {m.say}</p>}
-            <p className="hint">{m.tip}</p>
-            <button className="btn gold start" onClick={() => setStep('before')}>I'm going now</button>
-            <p className="lbl" style={{ margin: '16px 0 8px' }}>Not now? Then pick when</p>
-            <div className="row">
-              {times.map(([t, l]) => <button key={t} className={`pill ${c.at === t ? 'gold' : ''}`} onClick={() => { setC({ at: t }); setToast(`Set. I'll send you there at ${nice(t)}.`); }}>{l} · {nice(t)}</button>)}
-              <input type="time" className="timepill" aria-label="Other time" value={c.at || ''} onChange={(e) => setC({ at: e.target.value || null })} />
-            </div>
-            <button className="link" onClick={swap}>↻ Give me a different one</button>
-          </>
-        )}
+      <div className="row-between"><h1 className="h1">Play</h1>
+        <button className={`chip-btn ${playing ? 'gold' : ''}`} onClick={() => setFun(!playing)}>{playing ? '🎉 Play mode · on' : 'Play mode · off'}</button>
       </div>
+      {!playing && (
+        <p className="sub">{prog.earned ? 'You earned your fun today. Switch it on.' : prog.must ? `${prog.must} must-do${prog.must > 1 ? 's' : ''} left, then the evening is yours.` : `${Math.min(3, prog.done)} of 3 tasks done, then the evening is yours.`}</p>
+      )}
+      {playing && <p className="sub">Tasks are quiet. Go be with people.</p>}
+
+      <PathCard key={at} {...props} />
 
       <div className="card">
         <div className="week">
           {week.map((d) => { const e = log.filter((x) => x.date === d); const ok = e.some((x) => x.did); return <div key={d} className={ok ? 'yes' : e.length ? 'half' : ''}><i>{ok ? '✓' : ''}</i><span>{DAY_NAMES[wday(d)][0]}</span></div>; })}
         </div>
-        <p style={{ margin: '12px 0 0', lineHeight: 1.5 }}><b>{total}</b> brave thing{total === 1 ? '' : 's'} so far. {tries} of 5 to the next level.</p>
-        {both.length >= 3 && <p style={{ margin: '6px 0 0', lineHeight: 1.5 }}>You expect fear of <b>{avg('before')}</b>. It turns out to be <b>{avg('after')}</b>.</p>}
-        <div className="row" style={{ marginTop: 12 }}>
-          <button className="btn ghost sm" disabled={lvl <= 1} onClick={() => setLevel(lvl - 1)}>← Easier level</button>
-          <button className="btn ghost sm" disabled={lvl >= COURAGE.length} onClick={() => setLevel(lvl + 1)}>Harder level →</button>
-        </div>
+        <p style={{ margin: '12px 0 0' }}><b>{total}</b> social thing{total === 1 ? '' : 's'} done.{both.length >= 3 ? <> You expect fear of <b>{avg('before')}</b>, it turns out <b>{avg('after')}</b>.</> : null}</p>
+        <button className="link" onClick={() => setMap(!map)}>{map ? 'Hide the path' : 'See the whole path'}</button>
+        {map && PATH.map((c, ci) => (
+          <button key={c.name} className={`chap ${ci === here ? 'on' : ''}`} onClick={() => { commit({ playStep: chapterStart(ci), days: [{ ...day, dare: { done: day.dare?.done || 0 } }] }); setToast(`Now at: ${c.name}`); }}>
+            <i>{ci < here ? '✓' : ci + 1}</i><span>{c.name}<em>{c.steps.length} steps</em></span>
+          </button>
+        ))}
       </div>
 
-      <SleepCard state={state} tick={tick} today={today} sleepCall={sleepCall} />
+      <DiceCard day={day} patch={(p) => patchDay(today, p)} setToast={setToast} />
+      <SealedCard {...props} day={day} />
+      <MysteryCard state={state} today={today} tick={tick} commit={commit} />
+      <TalkCard />
+      <HeatCard />
+      <SignsCard />
     </>
+  );
+}
+
+function DiceCard({ day, patch, setToast }) {
+  const [f, setF] = useState({ e: 0, m: null, p: null });
+  const [spin, setSpin] = useState(false);
+  const r = day.dice; // { i, rolls, go }
+  function roll() {
+    setSpin(true);
+    setTimeout(() => { patch({ dice: { i: rollDice(f, r?.i), rolls: (r?.rolls || 0) + 1 } }); setSpin(false); }, 700);
+  }
+  const Chip = ({ on, set, children }) => <button className={`pill ${on ? 'gold' : ''}`} onClick={set}>{children}</button>;
+  return (
+    <div className="card">
+      <h2 className="h2">Roll the dice</h2>
+      {r?.i === undefined ? (
+        <>
+          <p className="hint" style={{ marginTop: 4 }}>Can't decide what to do? Pick your mood and roll. Only one re-roll, so no overthinking.</p>
+          <div className="row" style={{ marginTop: 8 }}>
+            <Chip on={f.e === 1} set={() => setF({ ...f, e: f.e === 1 ? 0 : 1 })}>Easy energy</Chip><Chip on={f.e === 2} set={() => setF({ ...f, e: f.e === 2 ? 0 : 2 })}>High energy</Chip>
+            <Chip on={f.m === 0} set={() => setF({ ...f, m: f.m === 0 ? null : 0 })}>Free only</Chip>
+            <Chip on={f.p === 0} set={() => setF({ ...f, p: f.p === 0 ? null : 0 })}>I'm alone</Chip><Chip on={f.p === 1} set={() => setF({ ...f, p: f.p === 1 ? null : 1 })}>With someone</Chip>
+          </div>
+          <button className="btn gold start" disabled={spin} onClick={roll}><span className={spin ? 'spin' : ''}>🎲</span>&nbsp; {spin ? 'Rolling…' : 'Roll'}</button>
+        </>
+      ) : (
+        <>
+          <p className="big-text" style={{ fontSize: 20, fontWeight: 600 }}>{spin ? <span className="spin">🎲</span> : DICE[r.i][0]}</p>
+          {r.go ? <p className="okmsg" style={{ margin: 0 }}>It's on. Have fun. No re-rolls now.</p> : (
+            <div className="row">
+              <button className="btn gold" onClick={() => { patch({ dice: { ...r, go: true } }); setToast("It's on. Shoes on, go."); }}>I'm doing it</button>
+              {r.rolls < 2 && <button className="btn ghost" disabled={spin} onClick={roll}>One re-roll</button>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SealedCard({ day, today, state, commit, setToast }) {
+  const s = day.sealed; // { i, done }
+  const open = () => commit({ days: [{ ...day, sealed: { i: Math.floor(Math.random() * SEALED.length) } }] });
+  const done = () => { commit({ days: [{ ...day, sealed: { ...s, done: true } }], courageLog: [...(state.courageLog || []), { date: today, text: SEALED[s.i].text, did: true }] }); setToast('Legend. That one is yours.'); };
+  return (
+    <div className="card">
+      <h2 className="h2">Sealed dare</h2>
+      {!s ? (
+        <>
+          <p className="hint" style={{ marginTop: 4 }}>Don't open this at home. Go outside first, then tap.</p>
+          <button className="envelope" onClick={() => confirm('Are you really outside?') && open()}>✉️<b>I'm outside. Open it.</b></button>
+        </>
+      ) : (
+        <>
+          <p className="big-text" style={{ fontSize: 20, fontWeight: 600 }}>{SEALED[s.i].text}</p>
+          <p className="hero-detail"><span>Say:</span> "{SEALED[s.i].say}"</p>
+          {s.done ? <p className="okmsg">Done ✓ A new one comes tomorrow.</p> : <button className="btn gold" style={{ width: '100%', marginTop: 12 }} onClick={done}>I did it</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MysteryCard({ state, today, tick, commit }) {
+  const m = state.mystery?.date === today ? state.mystery : null;
+  const sat = wday(today) === 6;
+  const start = () => commit({ mystery: newMystery(today) });
+  const next = () => commit({ mystery: { ...m, at: m.at + 1 } });
+  return (
+    <div className="card">
+      <h2 className="h2">Mystery Saturday</h2>
+      {!m ? (
+        <>
+          <p className="hint" style={{ marginTop: 4 }}>Five envelopes, one evening out. You only see the next step after you finish the last one.</p>
+          {sat && tick.mins >= 15 * 60
+            ? <button className="envelope" onClick={start}>✉️<b>Open the first envelope</b></button>
+            : <><div className="envelope off">✉️<b>{sat ? 'Opens today at 3 PM' : 'Opens on Saturday at 3 PM'}</b></div><button className="link" onClick={start}>Can't wait? Do it tonight →</button></>}
+        </>
+      ) : (
+        <>
+          {m.steps.map((t, i) => (i > m.at ? <div key={i} className="mstep off"><i>✉️</i><span>Sealed</span></div>
+            : <div key={i} className={`mstep ${i < m.at ? 'old' : ''}`}><i>{i < m.at ? '✓' : i + 1}</i><span>{t}</span></div>))}
+          {m.at < m.steps.length ? <button className="btn gold" style={{ width: '100%', marginTop: 12 }} onClick={next}>{m.at === m.steps.length - 1 ? 'Done. What a night' : 'Done. Open the next one'}</button> : <p className="okmsg">That was your Mystery Saturday 🎉</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TalkCard() {
+  const [k, setK] = useState('start');
+  const [n, setN] = useState(0);
+  const list = LINES.find((x) => x[0] === k)[2];
+  const t = list[n % list.length];
+  return (
+    <div className="card">
+      <h2 className="h2">What do I say?</h2>
+      <p className="hint" style={{ marginTop: 4 }}>Pick the moment. Use your own words if they come.</p>
+      <div className="row" style={{ marginTop: 8 }}>{LINES.map(([id, l]) => <button key={id} className={`pill ${k === id ? 'gold' : ''}`} onClick={() => { setK(id); setN(0); }}>{l}</button>)}</div>
+      <p className="quote">"{t}"</p>
+      <div className="row"><button className="btn ghost" onClick={() => speakPrivate(t)}>🔊 Hear it</button><button className="btn gold-soft" onClick={() => setN(n + 1)}>Another one</button></div>
+    </div>
+  );
+}
+
+// Sensual talk. Closed by default, read only by the phone's own voice.
+function HeatCard() {
+  const [open, setOpen] = useState(false);
+  const [k, setK] = useState(0);
+  const [n, setN] = useState(0);
+  const t = HEAT[k][n % HEAT[k].length];
+  return (
+    <div className="card heat">
+      <button className="row-between plain" onClick={() => setOpen(!open)}><h2 className="h2">After dark</h2><span className="chev">{open ? '▾' : '🔒'}</span></button>
+      {open && (
+        <>
+          <p className="hint">For someone who is already flirting back. Low voice, slow, close.</p>
+          <div className="row" style={{ marginTop: 8 }}>{HEAT_NAMES.map((l, i) => <button key={l} className={`pill ${k === i ? 'gold' : ''}`} onClick={() => { setK(i); setN(0); }}>{l}</button>)}</div>
+          <p className="quote">"{t}"</p>
+          <div className="row"><button className="btn ghost" onClick={() => speakPrivate(t)}>🔊 Hear it</button><button className="btn gold-soft" onClick={() => setN(n + 1)}>Another one</button></div>
+          <p className="hint">Say one, then wait. If she answers with more, go on. If she goes quiet, slow down and ask. <Tag /></p>
+        </>
+      )}
+    </div>
+  );
+}
+function SignsCard() {
+  return (
+    <div className="card">
+      <h2 className="h2">Is she into it?</h2>
+      <div className="signs">
+        <div><b className="g">Go on</b><ul>{SIGNS.go.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        <div><b className="b">Ease off</b><ul>{SIGNS.stop.map((x) => <li key={x}>{x}</li>)}</ul></div>
+      </div>
+      <p className="hint" style={{ marginBottom: 0 }}>Signs are only hints. Before a kiss, or anything more, ask. A clear yes is the sexy part.</p>
+    </div>
   );
 }
 
@@ -1529,7 +1706,7 @@ function PushCard({ api }) {
   return (
     <div className="card">
       <h2 className="h2">Notifications</h2>
-      <p className="hint" style={{ marginTop: 4 }}>Task starts, the 1-hour timer stop, missed must-dos and courage time. The app's Silent button stops the voice only, these banners still come. While you sleep, nothing comes.</p>
+      <p className="hint" style={{ marginTop: 4 }}>Task starts, the 1-hour timer stop, missed must-dos, dares and fun time. The app's Silent button stops the voice only, these banners still come. While you sleep, nothing comes.</p>
       {!supported ? (
         <p className="hint">Open Coach from its Home Screen icon (not Safari) to turn these on. Needs iOS 16.4 or newer.</p>
       ) : (
@@ -1569,7 +1746,7 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
 
         <div className="card">
           <h2 className="h2">Coach style</h2>
-          <p className="hint" style={{ marginTop: 4 }}>Every line you hear is spoken this way: tasks, Start, done, courage and mornings. Tap one to hear it.</p>
+          <p className="hint" style={{ marginTop: 4 }}>Every line you hear is spoken this way: tasks, Start, done, dares and mornings. Tap one to hear it.</p>
           <button className={`choice ${saved === 'mix' ? 'on' : ''}`} onClick={() => pickStyle('mix')}>
             <b>🎲 Surprise me: a new coach every day</b><span className="hint">Today it would be {STYLES[styleKey('mix', clock().date)].name}.</span>
           </button>
@@ -1601,7 +1778,7 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
           <button className="row-between plain" onClick={() => setAi(!ai)}><h2 className="h2">Privacy: what leaves the app</h2><span className="chev">{ai ? '▾' : '›'}</span></button>
           {ai && <>
             <p style={{ margin: '12px 0 4px' }}><Tag ai /> When you plan: project names, task names, what you type in the plan box, your usual wake and sleep times. When you tap Make steps: those goals. At the end of the day: your wins.</p>
-            <p style={{ margin: '8px 0 0' }}><Tag /> Name, mission, notes, ideas, distractions, courage log and sleep log. Never sent to Gemini.</p>
+            <p style={{ margin: '8px 0 0' }}><Tag /> Name, mission, notes, ideas, distractions, everything in Play, and sleep log. Never sent to Gemini.</p>
             <p className="hint">Gemini's free tier may use what it gets to improve Google's products.</p>
           </>}
         </div>
@@ -1693,7 +1870,7 @@ function IdeasCard({ state, commit, setToast }) {
   );
 }
 
-function YouTab({ state, today, load, setToast, commit, editRoutine, keyVal, voice, toggleVoice, api }) {
+function YouTab({ state, today, tick, sleepCall, load, setToast, commit, editRoutine, keyVal, voice, toggleVoice, api }) {
   const [p, setP] = useState({ ...state.profile, projects: [0, 1, 2].map((i) => state.profile.projects?.[i] || '') });
   const [saved, setSaved] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -1745,6 +1922,8 @@ function YouTab({ state, today, load, setToast, commit, editRoutine, keyVal, voi
       </section>
 
       <IdeasCard {...{ state, commit, setToast }} />
+
+      <SleepCard state={state} tick={tick} today={today} sleepCall={sleepCall} />
 
       {settings && <Settings {...{ state, commit, keyVal, voice, toggleVoice, api }} onClose={() => setSettings(false)} />}
     </>
