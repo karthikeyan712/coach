@@ -4,6 +4,7 @@ import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
 import { LINES, HEAT, AUDIT, TIPS, clean, fromBook, isJoke, mixed } from '@/lib/lines';
 import { STAGES, APPROACHES, HER, BLANK, apAt, fearChange, approachScript } from '@/lib/approach';
+import { WARMUP, PACK, PLACES_OUT, DATES, weekLook } from '@/lib/outside';
 import { STEPS, SIGNS, POCKET, DICE, SEALED, stepOf, rollDice, newMystery, funProgress, funLine, LENGTHS, WORKED, WEEK_TARGET, bestThing, COACH_VOICES, coachScript, COACH_BACK } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
 
@@ -439,7 +440,9 @@ export default function App() {
       if (patch.courageLog) st.courageLog = patch.courageLog;
       return { ...x, state: st };
     });
-    await api('/api/state', { method: 'PUT', body: JSON.stringify(patch) }).catch((e) => setErr(e.message));
+    // One save at a time, so two quick taps never overwrite each other.
+    saving = saving.then(() => api('/api/state', { method: 'PUT', body: JSON.stringify(patch) })).catch((e) => setErr(e.message));
+    await saving;
   }
 
   const patchDay = (date, p) => commit({ days: [{ ...dayOf(date), ...p }] });
@@ -1270,11 +1273,14 @@ function GoalTasks({ state, today, tomorrow, commit, setTab, tickGoalTask, addGo
 
 // ---------- PLAY ----------
 // Play: one calm hub, everything else opens as its own screen. Design: "Coach: Play page" canvas.
+let saving = Promise.resolve();
 let playOpen = ''; // which screen to open first (set by the dare card on Now)
 const ICONS = {
   back: <path d="M15 5l-7 7 7 7" />, next: <path d="M9 5l7 7-7 7" />,
+  shoe: <><path d="M3 17V9l4 2 3-3 3 4c1 1.300 4 2 6 2.500 1.500.4 2 1.200 2 2.500z" /><path d="M3 20h18" /></>,
   ear: <><path d="M4 14v-2a8 8 0 0 1 16 0v2" /><path d="M4 14a2 2 0 0 1 2-2h1v7H6a2 2 0 0 1-2-2zM20 14a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z" /></>,
   chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />, book: <path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14" />,
+  heart: <path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.200 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z" />,
   bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />, dice: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01" strokeWidth="2.6" /></>,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, mail: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7l8 6 8-6" /></>,
 };
@@ -1298,10 +1304,13 @@ function PlayTab(props) {
   const n = weekChats(state, today);
   const ap = apAt(state);
   const best = bestThing(state.chatLog);
+  const out = (props.dayOf(today).blocks || []).find((b) => b.goOut && !b.done);
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
   if (scr === 'approach') return <ApproachScreen {...props} onBack={back} />;
+  if (scr === 'ready') return <ReadyScreen {...props} onBack={back} onGo={() => setScr('approach')} />;
+  if (scr === 'week') return <WeekScreen {...props} onBack={back} />;
   if (scr === 'blank') return <BlankScreen onBack={back} />;
   if (scr === 'log') return <LogScreen {...props} onBack={back} onSaved={back} />;
   if (scr === 'lines') return <LineScreen key="l" {...props} title="What do I say?" sets={TALK_SETS} onBack={back} />;
@@ -1320,16 +1329,17 @@ function PlayTab(props) {
         <i className="pbarline"><u style={{ width: `${(ap / APPROACHES.length) * 100}%` }} /></i>
         <span className="pgoin">{ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
       </button>
-      <div className="ptwo">
-        <button className="phelp" onClick={() => setScr('blank')}><Ico n="chat" /><b>My mind went blank</b></button>
+      <div className="pthree">
+        <button className="phelp go" onClick={() => setScr('ready')}><Ico n="shoe" /><b>{out ? `Out at ${nice(out.start)}` : 'Get ready to go'}</b></button>
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
+        <button className="phelp" onClick={() => setScr('blank')}><Ico n="chat" /><b>My mind went blank</b></button>
       </div>
-      <div className="pcount slim"><span><b>{n}</b> of {WEEK_TARGET} chats this week{best && <em>Works best: {best.name.toLowerCase()}</em>}</span><button onClick={() => setScr('log')}>+ Log a chat</button></div>
+      <div className="pcount slim"><button className="pweek" onClick={() => setScr('week')}><span><b>{n}</b> of {WEEK_TARGET} chats this week</span><em>{best ? `Works best: ${best.name.toLowerCase()}` : 'See my week'} ›</em></button><button onClick={() => setScr('log')}>+ Log a chat</button></div>
       <div className="pgrid">
         <Tile id="lines" icon="chat" name="What do I say?" sub="Lines and jokes" />
         <Tile id="learn" icon="book" name="Today's chapter" sub={`${at + 1} of ${STEPS.length} · ${m.name}`} />
         <Tile id="tips" icon="bulb" name="Tips" sub="Signs, voice, body" />
-        <Tile id="fun" icon="dice" name="Fun tonight" sub="Dice, dare, mystery" />
+        <Tile id="fun" icon="dice" name="Fun tonight" sub="Dates, dice, dare" />
       </div>
       <button className="pdark" onClick={() => setScr('dark')}>After dark<Ico n="lock" s={20} /></button>
     </div>
@@ -1370,13 +1380,16 @@ function ApproachScreen(props) {
   }
   if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={() => setMode('did')} />;
   if (mode === 'blank') return <BlankScreen onBack={() => setMode('')} />;
+  if (mode === 'dates') return <DatesScreen setToast={setToast} onBack={() => setMode('')} />;
   if (mode === 'did') return <ApproachLog a={a} onBack={() => setMode('')} onSave={(e) => {
     const line = e.note.trim();
     const nx = n === at && e.passed ? at + 1 : at;
+    const day = props.dayOf(today), went = (day.blocks || []).some((b) => b.goOut && !b.done);
     commit({
       approach: { at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: e.passed, her: e.her, fear: e.fear, worked: e.worked, note: line }] },
       chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: e.worked, note: line }],
       courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
+      ...(went ? { days: [{ ...day, blocks: day.blocks.map((b) => (b.goOut ? { ...b, done: true } : b)) }] } : {}), // you went: tick it off in Plan
       ...(line && !(state.favs || []).includes(line) ? { favs: [line, ...(state.favs || [])] } : {}),
     });
     if (e.passed) setMode('won'); else { setMode(''); setToast('Saved. You went, and that counts. Same one again.'); }
@@ -1411,6 +1424,7 @@ function ApproachScreen(props) {
         <div><b className="c-pink">If you go blank</b><p>{a.stuck}</p></div>
       </div>
       <div className="popts"><button className="pbtn" onClick={() => setMode('blank')}>I went blank</button><button className="pbtn" onClick={() => setMode('ear')}><Ico n="ear" s={22} />Coach me</button></div>
+      {n >= 25 && n <= 28 && <button className="pbtn soft" onClick={() => setMode('dates')}><Ico n="heart" s={22} />Date plans</button>}
       {n > at && <button className="plink" onClick={() => { commit({ approach: { at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
       <div className="papbar"><button className="pbtn line" onClick={() => { setMode('small'); window.scrollTo(0, 0); document.querySelector('.pscreen')?.scrollTo({ top: 0, behavior: 'smooth' }); }}>I froze</button><button className="pbtn gold" onClick={() => setMode('did')}>I did it</button></div>
     </Screen>
@@ -1436,6 +1450,107 @@ function ApproachLog({ a, onBack, onSave }) {
       <Field value={note} onChange={setNote} placeholder="A line that worked (optional)" />
       <div style={{ flex: 1, minHeight: 8 }} />
       <button className="pbtn gold tall" disabled={passed === null || !her || !fear} onClick={() => onSave({ passed, her, fear, worked, note })}>Save</button>
+    </Screen>
+  );
+}
+
+// ---- Before: pick a time and a place, then warm up for two minutes.
+function ReadyScreen({ state, today, tomorrow, dayOf, tick, commit, setToast, onBack, onGo }) {
+  const a = APPROACHES[Math.min(APPROACHES.length - 1, apAt(state))];
+  const out = (dayOf(today).blocks || []).find((b) => b.goOut && !b.done) || null;
+  const nextDay = out ? null : (dayOf(tomorrow).blocks || []).find((b) => b.goOut && !b.done) || null;
+  const planned = out || nextDay;
+  const [change, setChange] = useState(false);
+  const [when, setWhen] = useState('today');
+  const [at, setAt] = useState('');
+  const [place, setPlace] = useState('');
+  const [warm, setWarm] = useState(false);
+  const times = ['08:00', '11:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00'].filter((t) => when === 'tomorrow' || toMin(t) > tick.mins + 5);
+  const strip = (d) => ({ ...d, blocks: (d.blocks || []).filter((b) => !(b.goOut && !b.done)) });
+  function plan() {
+    const date = when === 'today' ? today : tomorrow, t0 = strip(dayOf(today)), t1 = strip(dayOf(tomorrow));
+    const d = date === today ? t0 : t1;
+    const { placed } = fitBlocks(d.blocks, [{ id: uid(), type: 'work', source: 'manual', done: false, goOut: true, title: 'Go outside', detail: place, start: at, end: fromMin(toMin(at) + 60) }], toMin(at), 27 * 60);
+    if (!placed.length) return setToast('No free hour after that. Pick another time.');
+    const nd = { ...d, blocks: sortBlocks([...d.blocks, ...placed]) };
+    commit({ days: date === today ? [nd, t1] : [t0, nd] });
+    setChange(false);
+    setToast(placed[0].start === at ? `In your day: ${nice(at)}` : `${nice(at)} was taken, so it's ${nice(placed[0].start)}`);
+  }
+  if (warm) return <WarmUp line={a.say[0]} onBack={() => setWarm(false)} onGo={onGo} />;
+  const info = PLACES_OUT.find((p) => p[0] === place);
+  return (
+    <Screen title="Get ready to go" onBack={onBack}>
+      {planned && !change ? (
+        <div className="ppractice"><b>{out ? 'Today' : 'Tomorrow'}</b>{nice(planned.start)}{planned.detail ? `, ${planned.detail}` : ''}<button className="plink" onClick={() => { setChange(true); setWhen(out ? 'today' : 'tomorrow'); setPlace(planned.detail || ''); }}>Change</button></div>
+      ) : (<>
+        <h2 className="pq">When?</h2>
+        <div className="pseg">{[['today', 'Today'], ['tomorrow', 'Tomorrow']].map(([id, l]) => <button key={id} className={when === id ? 'on' : ''} onClick={() => { setWhen(id); setAt(''); }}>{l}</button>)}</div>
+        <div className="ppills wrap">{times.length ? times.map((t) => <button key={t} className={at === t ? 'on' : ''} onClick={() => setAt(t)}>{nice(t)}</button>) : <p className="psub">It's late. Pick tomorrow.</p>}</div>
+        <h2 className="pq">Where?</h2>
+        <div className="popts">{PLACES_OUT.map(([p, w]) => <button key={p} className={`popt ptwoline ${place === p ? 'on' : ''}`} aria-pressed={place === p} onClick={() => setPlace(p)}>{p}<em>{w}</em></button>)}</div>
+        {info && <p className="psum">{info[2]}</p>}
+        <button className="pbtn gold tall" disabled={!at || !place} onClick={plan}>Put it in my day</button>
+      </>)}
+      <div className="pcard pad"><h2 className="h2">Leaving now?</h2><p className="psum">Two minutes: body, breath, voice, your line. The first chat of the day is the hardest, so do not start cold.</p><button className={`pbtn ${planned && !change ? 'gold' : 'blue'}`} onClick={() => setWarm(true)}>Warm up, 2 minutes</button><p className="psub">Take: {PACK.join(', ').toLowerCase()}.</p></div>
+    </Screen>
+  );
+}
+function WarmUp({ line, onBack, onGo }) {
+  const steps = WARMUP(line);
+  const [i, setI] = useState(0);
+  const [left, setLeft] = useState(steps[0][2]);
+  const s = steps[i];
+  useEffect(() => {
+    if (!s) return;
+    const end = Date.now() + s[2] * 1000;
+    setLeft(s[2]);
+    speakPrivate(`${s[0]}. ${s[1]}`);
+    const t = setInterval(() => { const l = Math.ceil((end - Date.now()) / 1000); if (l <= 0) { clearInterval(t); setI((x) => x + 1); } else setLeft(l); }, 250);
+    return () => clearInterval(t);
+  }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { ++speakId; stopSpeaking(); }, []);
+  if (!s) return (
+    <Screen title="You're ready" onBack={onBack} fill><div className="pcoach"><span>Your line today</span><b>{line}</b><p>Shoes on. Out the door. You can fix the rest outside.</p></div><button className="pbtn gold tall" onClick={onGo}>I'm going now</button></Screen>
+  );
+  return (
+    <Screen title="Warm up" side={<span className="pside">{i + 1} of {steps.length}</span>} onBack={onBack} fill>
+      <div className="pcoach"><span>{left} seconds</span><b>{s[0]}</b><p className="pbigp">{s[1]}</p></div>
+      <i className="pbarline"><u style={{ width: `${((i + 1 - left / s[2]) / steps.length) * 100}%` }} /></i>
+      <button className="pbtn blue tall" onClick={() => setI(i + 1)}>Next</button>
+    </Screen>
+  );
+}
+
+// ---- After: the week in one look, with one thing to try.
+function WeekScreen({ state, today, onBack }) {
+  const [ago, setAgo] = useState(0);
+  const mon = addDays(today, -((wday(today) + 6) % 7) - ago * 7);
+  const w = weekLook(state, mon, addDays(mon, 6), addDays(mon, -7), addDays(mon, -1));
+  const diff = w.chats - w.before;
+  const Row = ({ name, children }) => <div className="prow still"><span>{name}</span><b>{children}</b></div>;
+  return (
+    <Screen title={ago ? 'Last week' : 'This week'} side={<button className="plink" onClick={() => setAgo(ago ? 0 : 1)}>{ago ? 'This week' : 'Last week'}</button>} onBack={onBack}>
+      <div className="pcount"><div><b>{w.chats}</b><span>of {w.target} chats</span></div><i><u style={{ width: `${Math.min(100, (w.chats / w.target) * 100)}%` }} /></i>
+        <p className="psub">{!w.before ? 'Your chats show up here as you log them.' : ago ? `The week before: ${w.before}.` : diff > 0 ? `Already ${diff} more than all of last week.` : diff === 0 ? 'Same as all of last week.' : `Last week you had ${w.before}.`}</p></div>
+      <div className="ppractice"><b>{ago ? 'What to try' : 'Try this next'}</b>{w.tip}</div>
+      <div className="pcard"><Row name="Days you talked to someone">{w.days} of 7</Row><Row name="Approaches passed">{w.passed}</Row><Row name="Not interested, and you survived">{w.nos}</Row><Row name="Works best">{w.best || 'Not yet'}</Row>{w.fear && <Row name="Fear, first to now">{w.fear.first} → {w.fear.last}</Row>}</div>
+      {w.lines.length > 0 && <div className="plines"><span>Your lines this week</span>{w.lines.map((l) => <button key={l} onClick={() => speakPrivate(l)}>{l}</button>)}</div>}
+    </Screen>
+  );
+}
+
+// ---- Ready dates: two places close together, and the text to send.
+function DatesScreen({ setToast, onBack }) {
+  const [open, setOpen] = useState(0);
+  const copy = async (t) => { try { await navigator.clipboard.writeText(t); setToast('Copied. Change the day if you need to, then send it.'); } catch { setToast('Could not copy. Press and hold the text.'); } };
+  return (
+    <Screen title="Date plans" onBack={onBack}>
+      {DATES.map(([name, first, then, say, tip], i) => (
+        <div key={name} className="pcard"><button className={`prow first ${open === i ? 'open' : ''}`} aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}><span className="ptw">{name}</span><Ico n="next" s={18} /></button>
+          {open === i && <div className="papinfo pdate"><div><b className="c-blue">First</b><p>{first}</p></div><div><b className="c-blue">Then</b><p>{then}</p></div><div><b className="c-gold">Text her</b><p className="psay">{say}</p></div><div><b className="c-green">Why it works</b><p>{tip}</p></div><button className="pbtn blue" onClick={() => copy(say)}>Copy the text</button></div>}
+        </div>))}
+      <p className="hint" style={{ margin: 0 }}>Check opening times and tickets before you invite her.</p>
     </Screen>
   );
 }
@@ -1779,8 +1894,11 @@ function TipsScreen({ onBack }) {
 function FunScreen(props) {
   const { dayOf, today, patchDay, setToast, state, tick, commit, onBack } = props;
   const day = dayOf(today);
+  const [dates, setDates] = useState(false);
+  if (dates) return <DatesScreen setToast={setToast} onBack={() => setDates(false)} />;
   return (
     <Screen title="Fun tonight" onBack={onBack}>
+      <button className="pcard pad psealed" onClick={() => setDates(true)}><Ico n="heart" s={30} /><span><b className="h2">Date plans</b><em>Six ready dates in Bangalore, with the text to send.</em></span></button>
       <DiceCard day={day} patch={(p) => patchDay(today, p)} setToast={setToast} />
       <SealedCard {...props} day={day} />
       <MysteryCard state={state} today={today} tick={tick} commit={commit} />
