@@ -5,7 +5,7 @@ export const metadata = {
   description: 'My personal coach and co-founder',
   manifest: '/manifest.json',
   appleWebApp: { capable: true, title: 'Coach', statusBarStyle: 'black-translucent' },
-  icons: { icon: '/icon-192.png', apple: '/apple-touch-icon.png' },
+  icons: { icon: '/icon-192.png?v=3', apple: '/apple-touch-icon.png?v=3' },
 };
 
 export const viewport = {
