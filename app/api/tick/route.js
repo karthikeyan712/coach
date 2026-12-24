@@ -1,7 +1,7 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { stepOf, funProgress, funLine } from '@/lib/play';
-import { PLAY, TRIP, isPlayBlock, doneToday, playPush, tripMins, linePush } from '@/lib/approach';
+import { funProgress, funLine } from '@/lib/play';
+import { PLAY, TRIP, isPlayBlock, doneToday, playPush, tripMins } from '@/lib/approach';
 import { styleLine } from '@/lib/styles';
 import { styleKey, isAsleep, now, toMin, materialize, closeFocus, pickTask, nice12 } from '@/lib/coach';
 import { MAX_TASK } from '@/lib/goals';
@@ -34,13 +34,9 @@ export async function GET(req) {
     once(`fend:${f.startedAt}`, { title: '1 hour done ✓ Timer stopped', body: `${f.title}: 1 hour logged. Finished it? Tick it off in Coach. Then take a break.` });
   }
 
-  // You're out: the lock screen holds one line and nothing else. The second line comes once, then "how did it go?".
+  // You just sent yourself lines and went out: nothing else on the lock screen for 25 minutes.
   const trip = tripMins(state);
-  if (trip >= 0 && trip < TRIP.ask) {
-    if (trip >= TRIP.next && trip < 15 && state.out.next) once(`line2:${state.out.at}`, { ...linePush(state.out.next), tag: 'line', url: '/?tab=play&open=approach', urgent: true });
-    return finish();
-  }
-  if (trip >= TRIP.ask && trip < 60) once(`after:${state.out.at}`, { title: 'How did it go?', body: 'One minute, while you still remember it.', tag: 'line', url: '/?tab=play&open=after' });
+  if (trip >= 0 && trip < TRIP.quiet) return finish();
 
   // Work done: time for fun. Said once a day.
   const prog = funProgress(day);
@@ -85,20 +81,8 @@ export async function GET(req) {
     once('nostart', { title: 'Nothing started yet today', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
   }
 
-  // 5. A chapter's practice: only if you set a reminder for it. Then one "did you do it?".
-  const step = stepOf(state);
-  const d = day.dare || {};
-  const url = '/?tab=play';
-  if (d.goAt) {
-    const since = Date.now() - d.goAt;
-    if (since >= 20 * 60000 && since < 60 * 60000) once(`cgo:${d.goAt}`, { title: 'So? How did it go?', body: 'Did it or froze, both are fine. Tap to log it.', url });
-  } else if (!d.done && d.at) {
-    const at = toMin(d.at);
-    if (n.mins >= at && n.mins - at < 30) once(`dare:${at}`, step.private ? { title: 'Your next step is ready', body: styleLine(style, 'courage'), url } : { title: `Dare time: ${step.text}`, body: step.say ? `Say: ${step.say}` : styleLine(style, 'courage'), url });
-  }
-
   // 6. Mystery Saturday.
-  if (new Date(`${n.date}T12:00:00Z`).getUTCDay() === 6 && state.mystery?.date !== n.date && n.mins >= 16 * 60 + 30 && n.mins < 17 * 60) once('mystery', { title: '✉️ Mystery Saturday', body: 'Your first envelope is ready. Open it when you can leave in an hour.', url });
+  if (new Date(`${n.date}T12:00:00Z`).getUTCDay() === 6 && state.mystery?.date !== n.date && n.mins >= 16 * 60 + 30 && n.mins < 17 * 60) once('mystery', { title: '✉️ Mystery Saturday', body: 'Your first envelope is ready. Open it when you can leave in an hour.', url: '/?tab=play' });
   return finish();
 
   async function finish() {

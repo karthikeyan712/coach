@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
 import { LINES, HEAT, AUDIT, TIPS, clean, fromBook, isJoke, mixed } from '@/lib/lines';
-import { STAGES, APPROACHES, HER, BLANK, PREP, PLAY, READING, apAt, fearChange, approachScript, isPlayBlock, nextApproach, doneToday, playSay, readSay, RULES, ANYTIME, STUCK, tripMins } from '@/lib/approach';
+import { STAGES, APPROACHES, HER, BLANK, PREP, PLAY, READING, apAt, fearChange, approachScript, isPlayBlock, nextApproach, doneToday, playSay, readSay, STUCK, tripMins } from '@/lib/approach';
+import { CHAPTERS } from '@/lib/chapters';
+import { lineTabs, cleanLine } from '@/lib/approachlines';
 import { DATES, weekLook } from '@/lib/outside';
 import { STEPS, SIGNS, POCKET, DICE, SEALED, stepOf, rollDice, newMystery, funProgress, funLine, LENGTHS, WORKED, WEEK_TARGET, bestThing, COACH_VOICES, coachScript, COACH_BACK } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
@@ -1058,227 +1060,162 @@ function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDa
 }
 
 // ---------- PLAN ----------
-function Timeline({ date, blocks: all, tick, isToday, setBlock, removeBlock, editBlock, tickBlock, state, openPlay }) {
-  const ap = nextApproach(state);
-  const [showDone, setShowDone] = useState(false);
-  const doneN = all.filter((b) => b.done).length;
-  const blocks = showDone ? all : all.filter((b) => !b.done);
-  if (!all.length) return <p className="hint">Nothing yet. Add tasks yourself, or tell the AI below what you want to do.</p>;
-  return <>{blocks.map((b) => {
-    const isCur = isToday && toMin(b.start) <= tick.mins && tick.mins < toMin(b.end);
-    const late = isToday && !b.done && toMin(b.end) <= tick.mins;
-    return (
-      <div key={b.id} className={`blk ${isCur ? 'cur' : ''} ${b.done ? 'done' : ''}`}>
-        <Box on={b.done} onClick={() => tickBlock(date, b)} />
-        <div className="blk-time">{nice(b.start)}<br />{nice(b.end)}</div>
-        <div className="blk-body" onClick={() => editBlock(date, b)}>
-          {isCur && <div className="now-k">NOW</div>}
-          <div className="ti">{b.important && <span className="star-ic">★ </span>}{b.title}</div>
-          <div className="de">{b.routineId ? `↻ Routine${b.detail ? ' · ' + b.detail : ''}` : late ? (b.skips ? `Pushed ${b.skips}× · still to do` : 'Missed · still to do') : b.detail}</div>
-          {isToday && isPlayBlock(b) && !b.done && <button className="playchip" onClick={(e) => { e.stopPropagation(); openPlay(b.routineId === PLAY ? 'approach' : 'read'); }}>{b.routineId === PLAY ? `Approach ${ap.n + 1}${ap.private ? '' : `: ${ap.name}`}` : 'Open the reading'} ›</button>}
-          {b.goal && <div className="goalchip">🎯 {b.goal}</div>}
-        </div>
-        <Star on={b.important} onClick={() => setBlock(date, b.id, { important: !b.important })} />
-        <button className="x" aria-label="Delete" onClick={() => confirm(`Delete "${b.title}"?`) && removeBlock(date, b)}>✕</button>
-      </div>
-    );
-  })}
-  {doneN > 0 && <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} {doneN} finished ✓</button>}</>;
-}
 
-function AiPlanBox({ which, day, api, load, say, setTab, setToast }) {
-  const [extra, setExtra] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState(null); // { ok, text } right under the button, so you always see what happened
-  const plans = day.plans || 0;
-  const replan = plans >= 1;
-  const full = plans >= 3;
-  async function plan(simple) {
-    setBusy(true); setMsg(null);
-    try {
-      const r = await api('/api/plan', { method: 'POST', body: JSON.stringify({ extra, which, simple }) });
-      await load();
-      const text = r.added ? `Added ${r.added} task${r.added > 1 ? 's' : ''} to ${dateLabel(r.date)}${r.goalTasks ? `, ${r.goalTasks} for your goals` : ''} ✓` : 'Nothing new to add: it was all there already.';
-      setMsg({ ok: true, text }); setToast(text); setExtra('');
-      if (which === 'today' && !simple) say(r.day.briefing);
-    } catch (e) {
-      setMsg({ ok: false, text: /^Error 50|^Gemini|fetch|abort|JSON/i.test(e.message) ? 'The AI didn\'t answer this time. Your words are still here: try again, or add them without AI.' : e.message });
-    }
-    setBusy(false);
-  }
-  return (
-    <div className="aibox">
-      <div className="row-between"><b className="ai-k">{which === 'today' ? 'What do you want to do today?' : 'What do you want to do tomorrow?'}</b><Tag ai /></div>
-      <p className="hint" style={{ margin: '6px 0 8px' }}>Say it in your own words. Each thing becomes a task. {replan ? 'Planning again replaces the AI tasks you haven\'t done. Your own tasks and routine stay.' : 'If the day has room, 1 or 2 goal tasks are added too.'}</p>
-      <Field area value={extra} onChange={(v) => { setExtra(v); setMsg(null); }} placeholder={replan ? 'What changed? e.g. gym moved to evening' : 'e.g. finish the login page, call the bank, gym at 6 PM'} />
-      {full ? <p className="hint">Planned 3 times with AI already. You can still add tasks without it.</p> : (
-        <button className="btn ai" style={{ width: '100%', marginTop: 8 }} disabled={busy || (replan && !extra.trim())} onClick={() => plan(false)}>
-          {busy ? 'Planning… about 20 seconds' : replan ? `Plan again with AI (${3 - plans} left)` : `✦ Plan ${which} with AI`}
-        </button>
-      )}
-      {extra.trim() && !busy && <button className="btn ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => plan(true)}>Just add these as tasks (no AI)</button>}
-      {full && which === 'today' && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => setTab('now')}>Go to Now and start →</button>}
-      {msg && <p className={msg.ok ? 'okmsg' : 'err'} style={{ margin: '10px 0 0' }}>{msg.text}</p>}
-    </div>
-  );
-}
 
 // One goal for tomorrow. Filled in by the AI plan; you can change it. Read out when you wake up.
-function DayGoal({ day, commit }) {
-  const [text, setText] = useState(day.goal || '');
-  useEffect(() => { setText(day.goal || ''); }, [day.goal]);
-  const changed = text.trim() !== (day.goal || '');
+
+function PlanTab({ state, today, tomorrow, dayOf, tick, editBlock, openNew, commit, api, load, say, setTab, setEditing, showTomorrow, setShowTomorrow, tickBlock, setToast, tickGoalTask, addGoalTask }) {
+  const tom = showTomorrow ?? tick.mins >= 20 * 60; // from 8 PM the plan is about tomorrow
+  const date = tom ? tomorrow : today, word = tom ? 'Tomorrow' : 'Today';
+  const day = dayOf(date), all = sortBlocks(day.blocks);
+  const [view, setView] = useState(''); // '' | goals | list
+  const [add, setAdd] = useState(false);
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(''); // '' | missed | done | more
+  const pick = (t) => { setShowTomorrow(t); setOpen(''); };
+  const left = all.filter((b) => !b.done), done = all.filter((b) => b.done);
+  const now = tom ? null : left.find((b) => toMin(b.start) <= tick.mins && tick.mins < toMin(b.end));
+  const missed = tom ? [] : left.filter((b) => toMin(b.end) <= tick.mins);
+  const next = left.filter((b) => b !== now && !missed.includes(b));
+  const few = next.length <= 5 || open === 'more' ? next : next.slice(0, 4);
+  const goalLeft = (state.goalTasks || []).filter((t) => (t.perWeek || !t.done) && (state.goals || []).some((g) => g.id === t.goalId && !g.done)).length;
+  const loose = state.inbox.filter((t) => !t.done);
+  const row = { date, tickBlock, editBlock, openPlay: tom ? null : (w) => { playOpen = w; setTab('play'); } };
+  if (view === 'goals') return <GoalSteps {...{ state, today, date, word, commit, setTab, tickGoalTask, addGoalTask }} onBack={() => setView('')} />;
+  if (view === 'list') return <LooseTasks {...{ state, commit, setToast, setEditing, tick, tom, word }} onBack={() => setView('')} />;
   return (
-    <div style={{ marginBottom: 12 }}>
-      <label style={{ marginTop: 6 }}>🎯 Tomorrow's one goal</label>
-      <Field value={text} onChange={setText} placeholder="Fills in by itself when you plan" onEnter={() => commit({ days: [{ ...day, goal: text.trim() }] })} />
-      {changed ? <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => commit({ days: [{ ...day, goal: text.trim() }] })}>Save goal</button>
-        : <p className="hint">This is your morning message: you'll hear it when you wake up.</p>}
+    <div className="plan">
+      <div className="row-between"><h1 className="h1">Plan</h1>
+        <div className="pday">{[[false, 'Today'], [true, 'Tomorrow']].map(([t, l]) => <button key={l} className={tom === t ? 'on' : ''} aria-pressed={tom === t} onClick={() => pick(t)}>{l}</button>)}</div>
+      </div>
+      {tom ? <MainGoal day={day} commit={commit} /> : all.length > 0 && <div className="pprog"><i><u style={{ width: `${(done.length / all.length) * 100}%` }} /></i><span>{done.length} of {all.length} done</span></div>}
+      {now && (
+        <div className="pnow"><Box on={false} onClick={() => tickBlock(date, now)} />
+          <button onClick={() => (isPlayBlock(now) ? row.openPlay(now.routineId === PLAY ? 'approach' : 'read') : editBlock(date, now))}><span>Now, until {nice(now.end).replace(':00', '')}</span><b>{now.important && <i className="star-ic">★ </i>}{now.title}</b>{now.detail && <em>{now.detail}</em>}</button>
+        </div>
+      )}
+      {next.length > 0 && <div className="plist">{few.map((b) => <PlanRow key={b.id} b={b} {...row} />)}
+        {next.length > 5 && <button className="pmore" onClick={() => setOpen(open === 'more' ? '' : 'more')}>{open === 'more' ? 'Show less' : `${next.length - 4} more`}</button>}</div>}
+      {!left.length && <div className="pempty"><b>{done.length ? 'All done.' : 'Nothing planned.'}</b><button className="btn primary" onClick={() => setAdd(true)}>{done.length ? 'Add one more' : `Plan ${word.toLowerCase()}`}</button></div>}
+      {(missed.length > 0 || done.length > 0) && <div className="pchips">
+        {missed.length > 0 && <button className="late" aria-expanded={open === 'missed'} onClick={() => setOpen(open === 'missed' ? '' : 'missed')}>{missed.length} missed</button>}
+        {done.length > 0 && <button className="ok" aria-expanded={open === 'done'} onClick={() => setOpen(open === 'done' ? '' : 'done')}>{done.length} done</button>}
+      </div>}
+      {open === 'missed' && missed.length > 0 && <div className="plist">{missed.map((b) => <PlanRow key={b.id} b={b} {...row} />)}</div>}
+      {open === 'done' && done.length > 0 && <div className="plist">{done.map((b) => <PlanRow key={b.id} b={b} {...row} />)}</div>}
+      <div className="plist links">
+        <button onClick={() => setView('goals')}><span>Goal steps</span><em>{goalLeft || ''} ›</em></button>
+        <button onClick={() => setView('list')}><span>No time yet</span><em>{loose.length || ''} ›</em></button>
+      </div>
+      <div className="paddbar"><button onClick={() => setAdd(true)}><span>{text.trim() || 'Add a task, or say your day'}</span><i><Ico n="plus" s={20} /></i></button></div>
+      {add && <AddSheet {...{ day, word, text, setText, api, load, say, setToast }} which={tom ? 'tomorrow' : 'today'} onTime={() => { setAdd(false); openNew(tom ? 'tomorrow' : 'today', { title: text.trim() }); setText(''); }} onClose={() => setAdd(false)} />}
     </div>
   );
 }
-
-function PlanTab({ state, today, tomorrow, dayOf, tick, setBlock, removeBlock, editBlock, openNew, commit, api, load, setErr, say, setTab, setEditing, showTomorrow, setShowTomorrow, tickBlock, setToast, tickGoalTask, addGoalTask }) {
-  const night = tick.mins >= 20 * 60; // from 8 PM the plan is about tomorrow
-  const openTom = showTomorrow ?? night;
-  const [task, setTask] = useState('');
-  const tDay = dayOf(today);
-  const mDay = dayOf(tomorrow);
-  const tBlocks = sortBlocks(tDay.blocks);
-  const mBlocks = sortBlocks(mDay.blocks);
-  const open = state.inbox.filter((t) => !t.done);
-  const addTask = () => {
-    if (!task.trim()) return;
-    commit({ inbox: [...state.inbox, { id: uid(), text: task.trim(), done: false, created: Date.now() }] });
-    setTask('');
-  };
-  const setInbox = (id, patch) => commit({ inbox: state.inbox.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
-  const moveTo = (t, when) => {
-    const s = when === 'today' ? Math.ceil((tick.mins + 1) / 15) * 15 : 10 * 60;
-    setEditing({ isNew: true, when, block: { title: t.text, detail: t.step || '', important: !!t.important, skips: t.skips || 0, start: fromMin(s), end: fromMin(s + 60), fromInbox: t.id } });
-  };
-  const tl = { tick, setBlock, removeBlock, editBlock, tickBlock, state, openPlay: (w) => { playOpen = w; setTab('play'); } };
-
+function PlanRow({ b, date, tickBlock, editBlock, openPlay }) {
   return (
-    <>
-      <h1 className="h1">Plan</h1>
-
-      <section className="card">
-        <div className="row-between"><h2 className="h2">Today <span className="h2-sub">· {dateLabel(today)}</span></h2><button className="btn primary xs" onClick={() => openNew('today')}>+ Add</button></div>
-        <Timeline date={today} blocks={tBlocks} isToday {...tl} />
-        {tick.mins < 21 * 60 && <Suggest {...{ state, date: today, addGoalTask }} />}
-        {tick.mins < 23 * 60 && <AiPlanBox which="today" day={tDay} {...{ api, load, say, setTab, setToast }} />}
-      </section>
-
-      <section className="card">
-        <button className="row-between plain" onClick={() => setShowTomorrow(!openTom)}>
-          <h2 className="h2">Tomorrow <span className="h2-sub">· {dateLabel(tomorrow)}{mBlocks.length ? ` · ${mBlocks.length} task${mBlocks.length > 1 ? 's' : ''}` : ''}</span></h2><span className="chev">{openTom ? '▾' : '›'}</span>
-        </button>
-        {openTom && (
-          <div style={{ marginTop: 10 }}>
-            <DayGoal day={mDay} commit={commit} />
-            <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6 }}><button className="btn primary xs" onClick={() => openNew('tomorrow')}>+ Add</button></div>
-            <Timeline date={tomorrow} blocks={mBlocks} {...tl} />
-            <Suggest {...{ state, date: tomorrow, addGoalTask }} />
-            <AiPlanBox which="tomorrow" day={mDay} {...{ api, load, say, setTab, setToast }} />
-          </div>
-        )}
-      </section>
-
-      <GoalTasks {...{ state, today, tomorrow, commit, setTab, tickGoalTask, addGoalTask }} />
-
-      <section className="card">
-        <div className="row-between"><h2 className="h2">Other tasks <span className="h2-sub">· {open.length}</span></h2>{open.length > 1 && <button className="link" style={{ margin: 0 }} onClick={() => { const old = state.inbox; commit({ inbox: old.filter((t) => t.done) }); setToast({ text: `Cleared ${open.length} tasks`, undo: () => commit({ inbox: old }) }); }}>Clear all</button>}</div>
-        <p className="hint" style={{ marginTop: 4 }}>Quick things you add, and must-dos you didn't finish on earlier days.</p>
-        <Field value={task} onChange={setTask} placeholder="Add a task…" onEnter={addTask} />
-        {task.trim() && <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={addTask}>Add task</button>}
-        {open.map((t) => (
-          <div key={t.id} className="task">
-            <div className="task-top">
-              <Box on={false} onClick={() => { setInbox(t.id, { done: true }); setToast({ text: `Finished: ${t.text}`, undo: () => setInbox(t.id, { done: false }) }); }} />
-              <div className="task-text">{t.text}{(t.skips || 0) >= 2 && <span className="pushed">pushed {t.skips}×</span>}</div>
-            </div>
-            <div className="acts">
-              <button className={`act ${t.important ? 'gold' : ''}`} onClick={() => setInbox(t.id, { important: !t.important })}>{t.important ? '★' : '☆'} Must do</button>
-              <button className="act" onClick={() => moveTo(t, 'today')}>Today</button>
-              <button className="act" onClick={() => moveTo(t, 'tomorrow')}>Tomorrow</button>
-              <button className="act dim" onClick={() => commit({ inbox: state.inbox.filter((x) => x.id !== t.id) })}>Delete</button>
-            </div>
-          </div>
-        ))}
-        {!open.length && <p className="hint">Empty.</p>}
-      </section>
-
-    </>
+    <div className={`prowt ${b.done ? 'done' : ''}`}><Box on={b.done} onClick={() => tickBlock(date, b)} />
+      <button className="pt" onClick={() => editBlock(date, b)}><span>{nice(b.start).replace(':00', '')}</span><b>{b.title}</b>{b.important && <i className="star-ic" aria-label="Must do">★</i>}</button>
+      {openPlay && isPlayBlock(b) && !b.done && <button className="popen" onClick={() => openPlay(b.routineId === PLAY ? 'approach' : 'read')}>Open</button>}
+    </div>
+  );
+}
+// Tomorrow's one goal: also what you hear in the morning.
+function MainGoal({ day, commit }) {
+  const [edit, setEdit] = useState(false);
+  const [text, setText] = useState('');
+  const save = () => { commit({ days: [{ ...day, goal: text.trim(), goalMine: !!text.trim() }] }); setEdit(false); };
+  if (!edit) return <button className="pgoal" onClick={() => { setText(day.goal || ''); setEdit(true); }}><span>Main goal</span><b className={day.goal ? '' : 'none'}>{day.goal || 'Tap to set one'}</b></button>;
+  return <div className="pgoal"><span>Main goal</span><Field value={text} onChange={setText} placeholder="One thing that makes the day a win" onEnter={save} /><button className="btn gold" onClick={save}>Save</button></div>;
+}
+// One box for everything: add as is, let the AI plan, or set the time yourself.
+function AddSheet({ day, which, word, text, setText, api, load, say, setToast, onTime, onClose }) {
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const plans = day.plans || 0, replan = plans >= 1, full = plans >= 3;
+  async function go(simple) {
+    setBusy(simple ? 'add' : 'ai'); setErr('');
+    try {
+      const r = await api('/api/plan', { method: 'POST', body: JSON.stringify({ extra: text, which, simple }) });
+      await load();
+      setToast(r.added ? `Added ${r.added} task${r.added > 1 ? 's' : ''}${r.goalTasks ? `, ${r.goalTasks} for your goals` : ''} ✓` : 'It was all there already.');
+      setText(''); onClose();
+      if (which === 'today' && !simple) say(r.day.briefing);
+    } catch (e) {
+      setErr(/^Error 50|^Gemini|fetch|abort|JSON/i.test(e.message) ? "The AI didn't answer. Try again, or tap Add as is." : e.message);
+      setBusy('');
+    }
+  }
+  return (
+    <div className="sheet-bg" onClick={() => !busy && onClose()}>
+      <div className="sheet padd" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head"><b>Add to {word.toLowerCase()}</b><button className="x" aria-label="Close" onClick={onClose}>✕</button></div>
+        <Field area value={text} onChange={(v) => { setText(v); setErr(''); }} placeholder="Finish the invoice, gym at 7, call Mom" />
+        {err && <p className="err" style={{ margin: 0 }}>{err}</p>}
+        <div className="ptwo"><button className="btn ghost" disabled={!!busy || !text.trim()} onClick={() => go(true)}>{busy === 'add' ? 'Adding…' : 'Add as is'}</button>
+          <button className="btn primary" disabled={!!busy || full || (replan && !text.trim())} onClick={() => go(false)}>{busy === 'ai' ? 'Planning, 20 sec…' : full ? 'AI used 3 times' : '✦ Plan with AI'}</button></div>
+        <p className="hint" style={{ margin: 0, textAlign: 'center' }}>{replan && !full ? 'Plan with AI sends this to Gemini and replaces its unfinished tasks.' : 'Only Plan with AI sends this to Gemini.'}</p>
+        <button className="pmore" disabled={!!busy} onClick={onTime}>Set the time myself</button>
+      </div>
+    </div>
+  );
+}
+function GoalSteps({ state, today, date, word, commit, setTab, tickGoalTask, addGoalTask, onBack }) {
+  const [more, setMore] = useState({});
+  const [sel, setSel] = useState('');
+  const all = state.goalTasks || [];
+  const goals = (state.goals || []).filter((g) => !g.done).sort((a, b) => (a.term === 'short' ? 0 : 1) - (b.term === 'short' ? 0 : 1));
+  const inDay = (t) => (state.days?.[date]?.blocks || []).some((b) => b.goalTaskId === t.id);
+  const bare = goals.filter((g) => !all.some((t) => t.goalId === g.id)).length;
+  return (
+    <Screen title="Goal steps" onBack={onBack}>
+      {goals.filter((g) => all.some((t) => t.goalId === g.id)).map((g) => {
+        const mine = all.filter((t) => t.goalId === g.id), steps = mine.filter((t) => !t.perWeek);
+        const left = [...mine.filter((t) => t.perWeek), ...steps.filter((t) => !t.done)];
+        return (
+          <div key={g.id} className="plist"><div className="pghead"><b>{g.text}</b><em>{steps.filter((t) => t.done).length} of {steps.length}</em></div>
+            {(more[g.id] ? left : left.slice(0, 3)).map((t) => { const did = !!t.perWeek && (t.doneDates || []).includes(today); return (
+              <div key={t.id}><div className="prowt"><Box on={did} onClick={() => !did && tickGoalTask(t)} />
+                <button className="pt wide" aria-expanded={sel === t.id} onClick={() => setSel(sel === t.id ? '' : t.id)}><b>{t.text}</b></button>
+                {inDay(t) ? <span className="pin">{word} ✓</span> : <button className="padd1" onClick={() => addGoalTask(t, date)}>+ {word}</button>}</div>
+                {sel === t.id && <div className="pinfo"><span>{t.mins} min{t.perWeek ? `, ${t.perWeek >= 7 ? 'daily' : `${t.perWeek}× a week`}` : ''}{t.step ? `. Start: ${t.step}` : ''}</span><button onClick={() => commit({ goalTasks: all.filter((x) => x.id !== t.id) })}>Delete</button></div>}
+              </div>); })}
+            {!left.length && <p className="hint">All steps done. Tick the goal in You.</p>}
+            {left.length > 3 && <button className="pmore" onClick={() => setMore({ ...more, [g.id]: !more[g.id] })}>{more[g.id] ? 'Show less' : `${left.length - 3} more`}</button>}
+          </div>);
+      })}
+      {(bare > 0 || !goals.length) && <button className="btn primary" onClick={() => setTab('you')}>{goals.length ? `Make steps for ${bare} goal${bare > 1 ? 's' : ''}` : 'Add your first goal'}</button>}
+    </Screen>
+  );
+}
+function LooseTasks({ state, commit, setToast, setEditing, tick, tom, word, onBack }) {
+  const [sel, setSel] = useState('');
+  const [text, setText] = useState('');
+  const open = state.inbox.filter((t) => !t.done);
+  const set = (id, patch) => commit({ inbox: state.inbox.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+  const add = () => { if (!text.trim()) return; commit({ inbox: [...state.inbox, { id: uid(), text: text.trim(), done: false, created: Date.now() }] }); setText(''); };
+  const move = (t) => {
+    const s = tom ? 10 * 60 : Math.ceil((tick.mins + 1) / 15) * 15;
+    setEditing({ isNew: true, when: tom ? 'tomorrow' : 'today', block: { title: t.text, detail: t.step || '', important: !!t.important, skips: t.skips || 0, start: fromMin(s), end: fromMin(s + 60), fromInbox: t.id } });
+  };
+  const clear = () => { const old = state.inbox; commit({ inbox: old.filter((t) => t.done) }); setToast({ text: `Cleared ${open.length} tasks`, undo: () => commit({ inbox: old }) }); };
+  return (
+    <Screen title="No time yet" side={open.length > 1 && <button className="plink" onClick={clear}>Clear all</button>} onBack={onBack}>
+      <Field value={text} onChange={setText} placeholder="Add a task" onEnter={add} />
+      {text.trim() && <button className="btn primary" onClick={add}>Add</button>}
+      {open.length ? <div className="plist">{open.map((t) => (
+        <div key={t.id}><div className="prowt"><Box on={false} onClick={() => { set(t.id, { done: true }); setToast({ text: `Finished: ${t.text}`, undo: () => set(t.id, { done: false }) }); }} />
+          <button className="pt wide" aria-expanded={sel === t.id} onClick={() => setSel(sel === t.id ? '' : t.id)}><b>{t.text}</b>{t.important && <i className="star-ic" aria-label="Must do">★</i>}</button>
+          <button className="padd1" onClick={() => move(t)}>+ {word}</button></div>
+          {sel === t.id && <div className="pinfo"><button className="gold" onClick={() => set(t.id, { important: !t.important })}>{t.important ? 'Not a must-do' : '★ Must do'}</button><button onClick={() => commit({ inbox: state.inbox.filter((x) => x.id !== t.id) })}>Delete</button></div>}
+        </div>))}</div> : <p className="psub">Empty.</p>}
+    </Screen>
   );
 }
 
 // Goal tasks that would fit this day but aren't on it yet. One tap adds them.
-function Suggest({ state, date, addGoalTask }) {
-  const list = nextGoalTasks(state, date, 3);
-  if (!list.length) return null;
-  return (
-    <div className="suggest">
-      <p className="lbl" style={{ margin: '0 0 8px' }}>🎯 You could add, for your goals</p>
-      {list.map((t) => <button key={t.id} className="sug" onClick={() => addGoalTask(t, date)}><span>{t.text}<em>{t.goalText}</em></span><b>+ Add</b></button>)}
-    </div>
-  );
-}
 
 // Every step of every goal, short-term first.
-function GoalTasks({ state, today, tomorrow, commit, setTab, tickGoalTask, addGoalTask }) {
-  const [more, setMore] = useState({});
-  const goals = (state.goals || []).filter((g) => !g.done);
-  const all = state.goalTasks || [];
-  const on = (date, t) => (state.days?.[date]?.blocks || []).some((b) => b.goalTaskId === t.id);
-  return (
-    <section className="card">
-      <h2 className="h2">Goal tasks</h2>
-      {!goals.length || !all.length ? (
-        <>
-          <p className="hint" style={{ marginTop: 4 }}>{goals.length ? 'Your goals have no steps yet.' : 'Write your goals first, and Coach breaks them into small steps.'}</p>
-          <button className="btn primary" style={{ width: '100%', marginTop: 6 }} onClick={() => setTab('you')}>{goals.length ? 'Make steps in You →' : 'Add goals in You →'}</button>
-        </>
-      ) : ['short', 'long'].map((term) => {
-        const gs = goals.filter((g) => g.term === term && all.some((t) => t.goalId === g.id));
-        return gs.length > 0 && (
-          <div key={term}>
-            <p className="lbl" style={{ margin: '18px 0 0' }}>{TERMS[term].name} · {TERMS[term].hint}</p>
-            {gs.map((g) => {
-              const mine = all.filter((t) => t.goalId === g.id);
-              const steps = mine.filter((t) => !t.perWeek);
-              const open = [...mine.filter((t) => t.perWeek), ...steps.filter((t) => !t.done)];
-              const shown = more[g.id] ? open : open.slice(0, 3);
-              return (
-                <div key={g.id} className="goalgroup">
-                  <div className="row-between"><b>🎯 {g.text}</b><span className="hint" style={{ margin: 0, flex: 'none' }}>{steps.filter((t) => t.done).length}/{steps.length}</span></div>
-                  {shown.map((t) => {
-                    const didToday = t.perWeek && (t.doneDates || []).includes(today);
-                    return (
-                      <div key={t.id} className="task">
-                        <div className="task-top">
-                          <Box on={didToday} onClick={() => !didToday && tickGoalTask(t)} />
-                          <div className="task-text">{t.text}{t.perWeek ? <span className="pushed blue">{t.perWeek >= 7 ? 'daily' : `${t.perWeek}× a week`}</span> : null}<div className="hint" style={{ margin: '3px 0 0' }}>{t.mins} min{t.step ? ` · ${t.step}` : ''}</div></div>
-                        </div>
-                        <div className="acts">
-                          {on(today, t) ? <span className="act gold">In today ✓</span> : <button className="act" onClick={() => addGoalTask(t, today)}>Today</button>}
-                          {on(tomorrow, t) ? <span className="act gold">In tomorrow ✓</span> : <button className="act" onClick={() => addGoalTask(t, tomorrow)}>Tomorrow</button>}
-                          <button className="act dim" onClick={() => commit({ goalTasks: all.filter((x) => x.id !== t.id) })}>Delete</button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {!open.length && <p className="hint">All steps done. Reached it? Tick the goal in You.</p>}
-                  {open.length > 3 && <button className="link" onClick={() => setMore({ ...more, [g.id]: !more[g.id] })}>{more[g.id] ? 'Show fewer' : `Show all ${open.length} steps`}</button>}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-    </section>
-  );
-}
 
 // ---------- PLAY ----------
 // Play: one calm hub, everything else opens as its own screen. Design: "Coach: Play page" canvas.
@@ -1291,6 +1228,7 @@ const ICONS = {
   ear: <><path d="M4 14v-2a8 8 0 0 1 16 0v2" /><path d="M4 14a2 2 0 0 1 2-2h1v7H6a2 2 0 0 1-2-2zM20 14a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z" /></>,
   chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />, book: <path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14" />,
   heart: <path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.200 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z" />,
+  plus: <path d="M12 5v14M5 12h14" />,
   bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />, dice: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01" strokeWidth="2.6" /></>,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, mail: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7l8 6 8-6" /></>,
 };
@@ -1315,11 +1253,11 @@ function PlayTab(props) {
   const ap = apAt(state);
   const best = bestThing(state.chatLog);
   const slot = (props.dayOf(today).blocks || []).find((b) => b.routineId === PLAY);
-  const did = doneToday(state, today), away = tripMins(state) >= 0;
+  const did = doneToday(state, today);
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
-  if (scr === 'approach' || scr === 'after') return <ApproachScreen {...props} start={scr === 'after' ? 'did' : ''} onBack={back} />;
+  if (scr === 'approach' || scr === 'after') return <ApproachScreen {...props} onBack={back} />;
   if (scr === 'read') return <ReadScreen {...props} onBack={back} onGo={() => setScr('approach')} />;
   if (scr === 'week') return <WeekScreen {...props} onBack={back} />;
   if (scr === 'blank') return <BlankScreen onBack={back} />;
@@ -1339,7 +1277,7 @@ function PlayTab(props) {
         <b>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</b>
         <span className="pwhen">{did ? '✓ You did one today. More is a bonus.' : slot && !slot.done ? `Play time today, ${nice(slot.start)}` : 'One a day'}</span>
         <i className="pbarline"><u style={{ width: `${(ap / APPROACHES.length) * 100}%` }} /></i>
-        <span className="pgoin">{away ? 'How did it go?' : ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
+        <span className="pgoin">{ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
       </button>
       <div className="ptwo">
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
@@ -1359,142 +1297,96 @@ function PlayTab(props) {
 
 // ---- The 30 approaches: one new skill each time.
 function ApproachScreen(props) {
-  const { state, today, tick, commit, setToast, onBack, start } = props;
+  const { state, today, tick, commit, setToast, onBack, api, load } = props;
   const at = apAt(state);
   const log = state.approach?.log || [];
-  const out = tripMins(state) >= 0 ? state.out : null; // you tapped "I'm going now" and haven't told me how it went
-  const [n, setN] = useState(out ? out.n : at < APPROACHES.length ? at : -1); // -1 = the list
-  const [mode, setMode] = useState(start || (out ? 'away' : '')); // '' | learn | away | ear | did | small | won | almost
-  const [k, setK] = useState(0);
-  const [sent, setSent] = useState(null); // phones that got the line
+  const [n, setN] = useState(at < APPROACHES.length ? at : -1); // -1 = the list
+  const [mode, setMode] = useState(''); // '' | ear | read | dates | won
+  const [tab, setTab] = useState('this');
+  const [picks, setPicks] = useState([]); // up to 3 lines for the lock screen
+  const [how, setHow] = useState(false);
+  const [busy, setBusy] = useState(false);
   const a = APPROACHES[n];
-  const lines = a ? approachLines(n) : [];
-  const open = (i) => { setN(i); setMode(''); setK(0); };
+  const open = (i) => { setN(i); setMode(''); setTab('this'); setPicks([]); setHow(false); };
   if (!a) {
-    const fc = fearChange(log);
     const went = log.filter((e) => e.did).length;
     return (
       <Screen title="My 30 approaches" onBack={at < APPROACHES.length ? () => open(at) : onBack}>
         <div className="pcard pad">
           <h2 className="h2">{at} of {APPROACHES.length} passed</h2>
           <i className="pbarline"><u style={{ width: `${(at / APPROACHES.length) * 100}%` }} /></i>
-          <p className="psum">{went ? `You went up to someone ${went} time${went > 1 ? 's' : ''} here.` : 'Your first one is only "hi".'}{fc ? ` Your fear was ${fc.first} of 5 at the start. In the last three it was ${fc.last}.` : ''}</p>
+          <p className="psum">{went ? `You went up to someone ${went} time${went > 1 ? 's' : ''} here.` : 'Your first one is only "hi".'}</p>
         </div>
         {STAGES.map(([name, can], si) => {
           const list = APPROACHES.map((x, i) => [x, i]).filter(([x]) => x.stage === si);
-          const full = list.every(([, i]) => i < at);
           return (
-            <div key={name}><h2 className="h2">{name}{full && ' ✓'}</h2><p className="psub">{can}</p>
-              {list.map(([x, i]) => { const last = [...log].reverse().find((e) => e.n === i && e.did); return (
-                <button key={x.name} className={`chap ${i === at ? 'on' : ''}`} onClick={() => open(i)}><i>{i < at ? '✓' : i + 1}</i><span>{x.name}<em>{last?.note ? `"${last.note}"` : i < at ? `You can ${x.skill}` : x.goal}</em></span></button>); })}
+            <div key={name}><h2 className="h2">{name}{list.every(([, i]) => i < at) && ' ✓'}</h2><p className="psub">{can}</p>
+              {list.map(([x, i]) => <button key={x.name} className={`chap ${i === at ? 'on' : ''}`} onClick={() => open(i)}><i>{i < at ? '✓' : i + 1}</i><span>{x.name}<em>{i < at ? `You can ${x.skill}` : x.goal}</em></span></button>)}
             </div>);
         })}
       </Screen>
     );
   }
-  if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={() => setMode('did')} />;
-  if (mode === 'blank') return <BlankScreen onBack={() => setMode('')} />;
+  // One tap: it is in your log, your week and your plan.
+  const done = () => {
+    const day = props.dayOf(today), nx = n === at ? at + 1 : at;
+    commit({
+      ...((day.blocks || []).some((b) => b.routineId === PLAY && !b.done) ? { days: [{ ...day, blocks: day.blocks.map((b) => (b.routineId === PLAY ? { ...b, done: true } : b)) }] } : {}),
+      out: null,
+      approach: { ...state.approach, at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: true }] },
+      chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: '', note: '' }],
+      courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
+    });
+    setMode('won');
+  };
+  if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={done} />;
   if (mode === 'read') return <ReadScreen {...props} n={n} onBack={() => setMode('')} onGo={() => setMode('')} />;
   if (mode === 'dates') return <DatesScreen setToast={setToast} onBack={() => setMode('')} />;
-  const froze = () => { commit({ out: null }); setMode('small'); };
-  if (mode === 'learn') return <LearnIt {...props} n={n} from={clean(lines[k])} onBack={() => setMode('')} onGone={(s) => { setSent(s); setMode('away'); }} />;
-  if (mode === 'away') return <Away {...props} sent={sent} line={out?.line || clean(lines[k])} onBack={onBack} onDid={() => setMode('did')} onFroze={froze} />;
-  if (mode === 'did') return <ApproachLog a={a} onBack={() => setMode(out ? 'away' : '')} onSave={(e) => {
-    const line = e.note.trim();
-    const nx = n === at && e.passed ? at + 1 : at;
-    const day = props.dayOf(today);
-    commit({
-      ...((day.blocks || []).some((b) => b.routineId === PLAY && !b.done) ? { days: [{ ...day, blocks: day.blocks.map((b) => (b.routineId === PLAY ? { ...b, done: true } : b)) }] } : {}), // Play time is done for today
-      out: null,
-      approach: { ...state.approach, at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: e.passed, her: e.her, fear: e.fear, worked: e.worked, note: line }] },
-      chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: e.worked, note: line }],
-      courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
-      ...(line && !(state.favs || []).includes(line) ? { favs: [line, ...(state.favs || [])] } : {}),
-    });
-    setMode(e.passed ? 'won' : 'almost');
-  }} />;
-  if (mode === 'almost') return (
-    <Screen title="You went" onBack={onBack}>
-      <div className="ppractice"><b>That counts.</b>Same approach again next time, with a better line.</div>
-      <CouldHaveSaid {...props} n={n} />
-      <div className="pstack"><button className="pbtn gold tall" onClick={() => setMode('')}>Back to the approach</button><button className="pbtn" onClick={onBack}>Enough for now</button></div>
-    </Screen>
-  );
   if (mode === 'won') {
     const nx = APPROACHES[n + 1];
-    const stageDone = !nx || nx.stage !== a.stage;
     return (
       <Screen title={`Approach ${n + 1} done`} onBack={onBack}>
-        <div className="pcoach"><span>{stageDone ? `Level complete: ${STAGES[a.stage][0]}` : 'New skill'}</span><b>Now you can {a.skill}.</b>
-          <p>{stageDone ? `${STAGES[a.stage][1]}. ` : ''}{nx ? '' : 'That was all 30. You are not the same man who started with "hi".'}</p></div>
-        <CouldHaveSaid {...props} n={n} />
+        <div className="pcoach"><span>{!nx || nx.stage !== a.stage ? `Level complete: ${STAGES[a.stage][0]}` : 'New skill'}</span><b>Now you can {a.skill}.</b></div>
         {nx && <div className="ppractice"><b>Next: approach {n + 2}</b>{nx.name}. {nx.goal}</div>}
-        <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>Go to the next one</button>}<button className="pbtn" onClick={onBack}>Enough for now</button></div>
+        <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>See the next one</button>}<button className="pbtn" onClick={onBack}>Enough for today</button></div>
+        {how ? <CouldHaveSaid {...props} n={n} /> : <button className="plink" onClick={() => setHow(true)}>What could I have said?</button>}
       </Screen>
     );
   }
-  const small = mode === 'small';
+  const tabs = lineTabs(n, state.favs || [], state.approach?.carry);
+  const cur = tabs.find((t) => t[0] === tab) || tabs[0];
+  const toggle = (l) => { if (picks.includes(l)) setPicks(picks.filter((x) => x !== l)); else if (picks.length < 3) setPicks([...picks, l]); else setToast('3 lines are enough. Take one out first.'); };
+  async function send() {
+    setBusy(true);
+    try {
+      const r = await api('/api/go', { method: 'POST', body: JSON.stringify({ n, lines: picks }) });
+      await load();
+      setToast(r.sent ? `On your lock screen: ${picks.length} line${picks.length > 1 ? 's' : ''}. Phone away, go.` : 'Could not reach your lock screen. Check notifications in You → Settings.');
+    } catch (e) { setToast(e.message); }
+    setBusy(false);
+  }
   return (
     <Screen title={`Approach ${n + 1} of ${APPROACHES.length}`} side={<button className="plink" onClick={() => setN(-1)}>All 30</button>} onBack={onBack}>
-      <div><p className="pstage">{STAGES[a.stage][0]} · {a.who}</p><h2 className="ptitle">{a.name}</h2></div>
-      <div className="ppractice"><b>{small ? 'A smaller one' : 'Your goal'}</b>{small ? a.small : a.goal}{!small && <em>You win when: {a.win}</em>}</div>
-      <button className="pline small" onClick={() => setK((k + 1) % lines.length)}>
-        <span className="pf"><span className={`pk ${isJoke(lines[k]) ? 'joke' : ''}`}>{isJoke(lines[k]) ? 'Joke' : k < a.say.length ? 'Say this' : 'Or this'}</span><span>{k + 1} of {lines.length}</span></span>
-        <span className="pl" key={`${n}${k}`}>{clean(lines[k])}</span>
-        <span className="pnext">Another line <Ico n="next" s={20} /></span>
-      </button>
-      <div className="pcard pad papinfo">
-        <div><b className="c-blue">{n < 3 ? 'When they answer' : 'When she answers'}</b><p>{a.then}</p></div>
-        <div><b className="c-gold">Focus on</b><p>{a.focus}</p></div>
-        <div><b className="c-green">Good sign</b><p>{a.go}</p></div>
-        <div><b className="c-red">Ease off</b><p>{a.ease}</p></div>
-        <div><b className="c-pink">If you go blank</b><p>{a.stuck}</p></div>
+      <div><h2 className="ptitle">{a.name}</h2><p className="psum" style={{ marginTop: 8 }}>{a.goal}</p></div>
+      <div className="pcard"><button className="prow first" aria-expanded={how} onClick={() => setHow(!how)}><span>How to do it</span><span className={`pturn ${how ? 'on' : ''}`}><Ico n="next" s={18} /></span></button>
+        {how && <div className="papinfo pdate">
+          <div><b className="c-gold">You win when</b><p>{a.win}</p></div>
+          <div><b className="c-blue">{n < 3 ? 'When they answer' : 'When she answers'}</b><p>{a.then}</p></div>
+          <div><b className="c-gold">Focus on</b><p>{a.focus}</p></div>
+          <div><b className="c-green">Good sign</b><p>{a.go}</p></div>
+          <div><b className="c-red">Ease off</b><p>{a.ease}</p></div>
+          <div><b className="c-pink">If you go blank</b><p>{a.stuck}</p></div>
+          <div><b className="c-blue">Too scary? Smaller</b><p>{a.small}</p></div>
+          <div className="popts"><button className="pbtn" onClick={() => setMode('read')}>Read about it</button><button className="pbtn" onClick={() => setMode('ear')}>Coach me</button></div>
+          {n >= 25 && n <= 28 && <button className="pbtn" onClick={() => setMode('dates')}>Date plans</button>}
+          {n > at && <button className="plink" onClick={() => { commit({ approach: { ...state.approach, at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
+        </div>}
       </div>
-      <div className="popts three"><button className="pbtn" onClick={() => setMode('read')}>Read first</button><button className="pbtn" onClick={() => setMode('blank')}>I went blank</button><button className="pbtn" onClick={() => setMode('ear')}>Coach me</button></div>
-      {n >= 25 && n <= 28 && <button className="pbtn soft" onClick={() => setMode('dates')}><Ico n="heart" s={22} />Date plans</button>}
-      {n > at && <button className="plink" onClick={() => { commit({ approach: { ...state.approach, at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
-      <div className="papbar"><button className="pbtn line" onClick={() => setMode('did')}>I did it</button><button className="pbtn gold" onClick={() => setMode('learn')}>Learn it, then go</button></div>
-    </Screen>
-  );
-}
-// Before: two lines and three rules, in your head. One screen, one button.
-function LearnIt({ state, n, from, api, load, setToast, onBack, onGone }) {
-  const mine = approachLines(n).map(clean), a = APPROACHES[n];
-  const spare = [...(state.approach?.carry ? [state.approach.carry] : []), ...ANYTIME[a.stage]];
-  const [i, setI] = useState(Math.max(0, mine.indexOf(from)));
-  const [j, setJ] = useState(state.approach?.carry ? 0 : (state.approach?.log || []).length % spare.length);
-  const [hide, setHide] = useState(false);
-  const [busy, setBusy] = useState(false);
-  async function go() {
-    setBusy(true);
-    try { const r = await api('/api/go', { method: 'POST', body: JSON.stringify({ n, line: mine[i], next: spare[j] }) }); await load(); onGone(r.sent); }
-    catch (e) { setToast(e.message); setBusy(false); }
-  }
-  const Line = ({ k, label, text, next }) => (
-    <div className="plearn"><span className="pk">{label}</span>
-      <button className={`plearnt ${hide ? 'off' : ''}`} aria-label={hide ? 'Show the line' : text} onClick={() => (hide ? setHide(false) : speakPrivate(text))}>{hide ? <em>Say it. Tap to check.</em> : text}</button>
-      {!hide && <div className="row-between"><button className="plink" onClick={() => speakPrivate(text)}>Hear it</button><button className="plink" onClick={next}>Another one</button></div>}
-    </div>);
-  return (
-    <Screen title="Learn it, then go" onBack={onBack}>
-      {Line({ label: 'Start with', text: mine[i], next: () => setI((i + 1) % mine.length) })}
-      {Line({ label: state.approach?.carry && j === 0 ? 'Later, from last time' : 'Later, works any time', text: spare[j], next: () => setJ((j + 1) % spare.length) })}
-      <button className="pbtn blue" onClick={() => setHide(!hide)}>{hide ? 'Show the lines' : 'Hide them, say both from memory'}</button>
-      <div className="pcard pad papinfo"><h2 className="h2">Only this in your head</h2>{RULES.map(([q, t], x) => <div key={q}><b className={['c-blue', 'c-pink', 'c-gold'][x]}>{q}</b><p>{t}</p></div>)}</div>
-      <div className="papbar one"><button className="pbtn gold" disabled={busy} onClick={go}>{busy ? 'Sending your line…' : "I'm going now"}</button></div>
-    </Screen>
-  );
-}
-// During: nothing to do here. The line is on the lock screen.
-function Away({ api, sent, line, onBack, onDid, onFroze }) {
-  const [phones, setPhones] = useState(null);
-  useEffect(() => { api('/api/push').then((r) => setPhones(r.ready ? r.devices : 0)).catch(() => {}); }, [api]);
-  const off = sent === null ? phones === 0 : !sent;
-  return (
-    <Screen title="Phone away. Go." onBack={onBack} fill>
-      <div className="pcoach"><span>Your line</span><b>{line}</b>
-        <p>{off ? 'It could not reach your lock screen. Check that notifications are on in You. You know the line anyway.' : 'It is on your lock screen now. In 5 to 10 minutes your second line takes its place. Nothing else comes until I ask how it went.'}</p></div>
-      <div className="pstack"><button className="pbtn gold tall" onClick={onDid}>How did it go?</button><button className="pbtn line" onClick={onFroze}>I froze</button></div>
+      <div className="ptabs"><div className="ppills">{tabs.map(([id, name]) => <button key={id} className={cur[0] === id ? 'on' : ''} aria-pressed={cur[0] === id} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }}>{name}</button>)}</div></div>
+      <div className="plall">{cur[2].map(([g, list]) => (
+        <div key={g}><h3>{g}</h3>{list.map((raw) => { const l = cleanLine(raw), k = picks.indexOf(l); return <button key={l} className={k >= 0 ? 'on' : ''} aria-pressed={k >= 0} onClick={() => toggle(l)}><span>{l}{isJoke(raw) && <em>Joke</em>}</span><i>{k >= 0 ? k + 1 : '+'}</i></button>; })}</div>))}
+      </div>
+      <div className="papbar"><button className="pbtn line" onClick={done}>I did it</button><button className="pbtn gold" disabled={!picks.length || busy} onClick={send}>{busy ? 'Sending…' : picks.length ? `Send ${picks.length} to lock screen` : 'Pick up to 3 lines'}</button></div>
     </Screen>
   );
 }
@@ -1527,32 +1419,6 @@ function CouldHaveSaid({ state, api, commit, setToast, n }) {
     </div>
   );
 }
-function ApproachLog({ a, onBack, onSave }) {
-  const [passed, setPassed] = useState(null);
-  const [her, setHer] = useState('');
-  const [fear, setFear] = useState(0);
-  const [worked, setWorked] = useState('');
-  const [note, setNote] = useState('');
-  const Opt = ({ on, set, children }) => <button className={`popt ${on ? 'on' : ''}`} aria-pressed={on} onClick={set}>{children}</button>;
-  return (
-    <Screen title="How did it go?" onBack={onBack} fill>
-      <div className="ppractice"><b>You win when</b>{a.win}</div>
-      <div className="popts"><Opt on={passed === true} set={() => setPassed(true)}>Yes, I did that</Opt><Opt on={passed === false} set={() => setPassed(false)}>Almost</Opt></div>
-      <h2 className="pq">How was she? <em>Doesn't change your win</em></h2>
-      <div className="popts three">{HER.map(([id, l]) => <Opt key={id} on={her === id} set={() => setHer(id)}>{l}</Opt>)}</div>
-      <h2 className="pq">How scared were you?</h2>
-      <FearPick value={fear} onPick={setFear} />
-      <h2 className="pq">What worked? <em>Optional</em></h2>
-      <div className="ppills">{WORKED.filter((w) => w[0] !== 'none').map(([id, l]) => <button key={id} className={worked === id ? 'on' : ''} onClick={() => setWorked(worked === id ? '' : id)}>{l}</button>)}</div>
-      <Field value={note} onChange={setNote} placeholder="A line that worked (optional)" />
-      <div style={{ flex: 1, minHeight: 8 }} />
-      <button className="pbtn gold tall" disabled={passed === null || !her || !fear} onClick={() => onSave({ passed, her, fear, worked, note })}>Save</button>
-    </Screen>
-  );
-}
-
-// The 3 lines picked for this approach, then every line and joke from the same kind.
-const approachLines = (n) => { const a = APPROACHES[n]; return [...a.say, ...PREP[n][2].flatMap((id) => mixed(LINES.find((g) => g[0] === id)[2])).filter((l) => !a.say.includes(clean(l)))]; };
 
 // ---- Read for tomorrow: only what the next approach needs. One chapter, one tip, the lines.
 function ReadScreen({ state, today, dayOf, commit, setToast, onBack, onGo, n = nextApproach(state).n }) {
@@ -1563,11 +1429,11 @@ function ReadScreen({ state, today, dayOf, commit, setToast, onBack, onGo, n = n
     setToast(`You're ready for approach ${n + 1}.`); onBack();
   };
   return (
-    <Screen title="Read, 5 minutes" onBack={onBack}>
+    <Screen title={`Read for approach ${n + 1}`} onBack={onBack}>
       <div className="ppractice"><b>Next: approach {n + 1}</b>{a.name}<em>{a.goal}</em></div>
-      <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>1. The chapter</p><h2 className="h2">{c.name}</h2>{c.sum.map((x) => <p key={x} className="psum">{x}</p>)}</div>
+      <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>1. The chapter</p><h2 className="h2">{c.name}</h2><ChapterText i={ci} /></div>
       <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>2. The tips</p><h2 className="h2">{t[2]}</h2><div className="ptip" style={{ padding: 0 }}><ul>{t[3].map((x) => <li key={x}>{x}</li>)}</ul></div></div>
-      <div className="plines"><span>3. Say these out loud, once. Tap to hear.</span>{approachLines(n).slice(0, 5).map((l) => <button key={l} onClick={() => speakPrivate(clean(l))}>{clean(l)}</button>)}</div>
+      <div className="plines"><span>3. Say these out loud, once. Tap to hear.</span>{a.say.map((l) => <button key={l} onClick={() => speakPrivate(l)}>{l}</button>)}</div>
       <div className="pstack"><button className="pbtn gold tall" onClick={done}>Done reading</button><button className="pbtn" onClick={onGo}>Open the approach</button></div>
     </Screen>
   );
@@ -1585,7 +1451,7 @@ function WeekScreen({ state, today, onBack }) {
       <div className="pcount"><div><b>{w.chats}</b><span>of {w.target} chats</span></div><i><u style={{ width: `${Math.min(100, (w.chats / w.target) * 100)}%` }} /></i>
         <p className="psub">{!w.before ? 'Your chats show up here as you log them.' : ago ? `The week before: ${w.before}.` : diff > 0 ? `Already ${diff} more than all of last week.` : diff === 0 ? 'Same as all of last week.' : `Last week you had ${w.before}.`}</p></div>
       <div className="ppractice"><b>{ago ? 'What to try' : 'Try this next'}</b>{w.tip}</div>
-      <div className="pcard"><Row name="Days you talked to someone">{w.days} of 7</Row><Row name="Approaches passed">{w.passed}</Row><Row name="Not interested, and you survived">{w.nos}</Row><Row name="Works best">{w.best || 'Not yet'}</Row>{w.fear && <Row name="Fear, first to now">{w.fear.first} → {w.fear.last}</Row>}</div>
+      <div className="pcard"><Row name="Days you talked to someone">{w.days} of 7</Row><Row name="Approaches passed">{w.passed}</Row><Row name="Works best">{w.best || 'Not yet'}</Row></div>
       {w.lines.length > 0 && <div className="plines"><span>Your lines this week</span>{w.lines.map((l) => <button key={l} onClick={() => speakPrivate(l)}>{l}</button>)}</div>}
     </Screen>
   );
@@ -1841,68 +1707,28 @@ const FEAR = [[1, '😌'], [2, '🙂'], [3, '😬'], [4, '😨'], [5, '😱']];
 function FearPick({ value, onPick }) {
   return <div className="moods">{FEAR.map(([v, e]) => <button key={v} className={`mood ${value === v ? 'on' : ''}`} onClick={() => onPick(v)}><span style={{ fontSize: 24 }}>{e}</span>{v}</button>)}</div>;
 }
-function LearnScreen(props) {
-  const { state, today, dayOf, commit, setToast, onBack } = props;
+function ChapterText({ i }) {
+  return <div className="pread">{CHAPTERS[i].map(([h, list]) => <section key={h}><h3>{h}</h3>{list.map((x) => (x.startsWith('• ') ? <p key={x} className="li">{x.slice(2)}</p> : <p key={x}>{x}</p>))}</section>)}</div>;
+}
+function LearnScreen({ state, commit, setToast, onBack }) {
   const [all, setAll] = useState(false);
-  const day = dayOf(today);
-  const at = Math.min(STEPS.length - 1, state.playStep || 0);
-  return (
-    <Screen title={all ? 'All chapters' : `Chapter ${at + 1} of ${STEPS.length}`} side={<button className="plink" onClick={() => setAll(!all)}>{all ? 'Close' : 'All chapters'}</button>} onBack={all ? () => setAll(false) : onBack} fill={!all}>
-      {all ? <div>{STEPS.map((c, ci) => (
-        <button key={c.name} className={`chap ${ci === at ? 'on' : ''}`} onClick={() => { commit({ playStep: ci, days: [{ ...day, dare: { done: day.dare?.done || 0 } }] }); setAll(false); }}><i>{ci < at ? '✓' : ci + 1}</i><span>{c.name}<em>{c.src}</em></span></button>
-      ))}</div> : <PathCard key={at} {...props} at={at} setToast={setToast} />}
+  const at = Math.min(STEPS.length - 1, state.playStep || 0), c = STEPS[at];
+  const go = (i) => { commit({ playStep: i }); setAll(false); };
+  const mins = Math.max(1, Math.round(CHAPTERS[at].flatMap((x) => [x[0], ...x[1]]).join(' ').split(' ').length / 130));
+  if (all) return (
+    <Screen title="All chapters" side={<button className="plink" onClick={() => setAll(false)}>Close</button>} onBack={() => setAll(false)}>
+      <div>{STEPS.map((x, i) => <button key={x.name} className={`chap ${i === at ? 'on' : ''}`} onClick={() => go(i)}><i>{i < at ? '✓' : i + 1}</i><span>{x.name}<em>{x.src}</em></span></button>)}</div>
     </Screen>
   );
-}
-function PathCard({ state, today, dayOf, tick, commit, say, line, setToast, at }) {
-  const day = dayOf(today);
-  const d = day.dare || {};
-  const m = STEPS[at];
-  const mini = !!d.small;
-  const [step, setStep] = useState(d.goAt ? 'go' : '');
-  const [when, setWhen] = useState(false);
-  const log = state.courageLog || [];
-  const setD = (p) => commit({ days: [{ ...day, dare: { ...d, ...p } }] });
-  const last = at >= STEPS.length - 1;
-  const task = mini ? m.small : m.text;
-
-  function go(before) { setD({ before, goAt: Date.now() }); setStep('go'); if (!m.private) say(`${line('courage')} Three. Two. One. Go.`); }
-  function did(after = null) {
-    commit({ days: [{ ...day, dare: { done: (d.done || 0) + 1 } }], courageLog: [...log, { date: today, text: task, step: at, before: d.before || null, after, did: true }], ...(mini || last ? {} : { playStep: at + 1 }) });
-    setStep('');
-    const text = d.before && after && d.before > after ? `You expected ${d.before}, it was ${after}. Remember that.` : mini ? 'Good. Now the real one is easier.' : 'Done. The next chapter is open.';
-    setToast(text); say(`${line('done')} ${text}`);
-  }
-  function froze() {
-    commit({ days: [{ ...day, dare: { ...d, goAt: null, before: null, small: true } }], courageLog: [...log, { date: today, text: m.text, step: at, before: d.before || null, did: false }] });
-    setStep(''); setToast('You went there, that counts. Here is a smaller one.');
-  }
-  const skip = () => { commit({ playStep: at + 1, days: [{ ...day, dare: { done: d.done || 0 } }] }); };
-
-  if (step) {
-    return (
-      <>
-        <div className="pcoach"><span>{step === 'before' ? 'How scary does it feel?' : step === 'go' ? 'Go. Phone in your pocket.' : 'How scary was it really?'}</span><b>{step === 'go' && m.say && !mini ? `"${m.say}"` : step === 'after' ? 'You did it. Be honest.' : task}</b></div>
-        {step === 'before' && <FearPick onPick={go} />}
-        {step === 'after' && <FearPick onPick={did} />}
-        {step === 'go' && <div className="pstack"><button className="pbtn gold tall" onClick={() => setStep('after')}>I did it</button><button className="pbtn line" onClick={froze}>I froze, give me a smaller one</button></div>}
-        {step === 'before' && <p className="hint">Tap a number and move within 3 seconds.</p>}
-      </>
-    );
-  }
   return (
-    <>
-      <h2 className="ptitle">{m.name}</h2>
-      {d.done > 0 && <p className="okmsg" style={{ margin: 0 }}>{d.done} done today ✓ This one can wait till tomorrow.</p>}
-      {m.sum.map((x) => <p key={x} className="psum">{x}</p>)}
-      {m.lines.length > 0 && <div className="plines"><span>Lines to use</span>{m.lines.map((x) => <button key={x} onClick={() => speakPrivate(x)}>{x}</button>)}</div>}
+    <Screen title={`Chapter ${at + 1} of ${STEPS.length}`} side={<button className="plink" onClick={() => setAll(true)}>All chapters</button>} onBack={onBack}>
+      <div key={at}><h2 className="ptitle">{c.name}</h2><p className="psub" style={{ marginTop: 6 }}>{c.src} · {mins} min</p></div>
+      <ChapterText i={at} />
+      {c.lines.length > 0 && <div className="plines"><span>Lines from this chapter</span>{c.lines.map((x) => <button key={x} onClick={() => speakPrivate(x)}>{x}</button>)}</div>}
+      <div className="ppractice"><b>Try it</b>{c.text}</div>
       {(at === 1 || at === 15) && <StoriesCard state={state} commit={commit} setToast={setToast} />}
-      <div style={{ flex: 1 }} />
-      <div className="ppractice"><b>{mini ? 'Smaller practice' : 'Practice today'}</b><span>{task}</span></div>
-      <button className="pbtn gold tall" onClick={() => (m.home ? did() : setStep('before'))}>{m.home ? 'Done' : "I'm going now"}</button>
-      {when && <input type="time" aria-label="Remind me at" value={d.at || '19:00'} onChange={(e) => setD({ at: e.target.value || null })} />}
-      <div className="row-between"><button className="plink dim" onClick={() => { if (!when && !d.at) { setD({ at: '19:00' }); setToast("I'll remind you at 7:00 PM."); } setWhen(!when); }}>{d.at ? `Reminder at ${nice(d.at)}` : 'Remind me at 7 PM'}</button>{!last && <button className="plink dim" onClick={skip}>Skip</button>}</div>
-    </>
+      <div className="popts"><button className="pbtn" disabled={!at} onClick={() => go(at - 1)}>Back one</button><button className="pbtn gold" disabled={at >= STEPS.length - 1} onClick={() => go(at + 1)}>Next chapter</button></div>
+    </Screen>
   );
 }
 // Self-audit from the handbook: your own stories, ready when you go blank.

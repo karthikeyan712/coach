@@ -47,7 +47,7 @@ async function build(date, extra, { simple = false } = {}) {
   const { blocks: _b, from: _f, ...info } = day;
   if (!info.goal) delete info.goal;
   // Keep everything the day already tracks (starts, slips, focus, courage...), replace only the plan.
-  const saved = { ...prev, ...info, blocks: [...fixed, ...b.placed].sort((x, y) => toMin(x.start) - toMin(y.start)), plans: (prev.plans || 0) + (simple ? 0 : 1) };
+  const saved = { ...prev, ...info, ...(prev.goalMine && prev.goal ? { goal: prev.goal } : {}), blocks: [...fixed, ...b.placed].sort((x, y) => toMin(x.start) - toMin(y.start)), plans: (prev.plans || 0) + (simple ? 0 : 1) };
   fresh.days[date] = saved;
   await saveState(fresh);
   return { day: saved, added, goalTasks: goalNew.length, state: fresh };
