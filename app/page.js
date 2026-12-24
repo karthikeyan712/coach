@@ -2166,6 +2166,39 @@ function PushCard({ api }) {
   );
 }
 
+// Did the hourly voice speak today, and if not, why? Straight from the server's own list.
+function VoiceCheck({ api }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [all, setAll] = useState(false);
+  const load = () => { setErr(''); api('/api/hourly?log=1').then(setD).catch((e) => setErr(e.message)); };
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <div className="card"><h2 className="h2">Hourly voice</h2><p className="hint">{err}</p></div>;
+  if (!d) return <div className="card"><h2 className="h2">Hourly voice</h2><p className="hint">Checking...</p></div>;
+  const today = d.log.filter((e) => e.date === d.now.date), first = d.log[0];
+  const hour = (e) => +e.hm.slice(0, 2);
+  const upTo = +d.now.hm.slice(0, 2) < 4 ? 22 : Math.min(22, +d.now.hm.slice(0, 2)); // between midnight and 4 AM it is still the same day
+  // An hour with no entry means the iPhone never asked. Only hours after the first check we ever saw count.
+  const from = first ? (first.date === d.now.date ? hour(first) : 8) : 99;
+  const rows = [...today.map((e) => ({ ...e, h: hour(e) })), ...Array.from({ length: 24 }, (_, h) => h).filter((h) => h >= Math.max(8, from) && h <= upTo && !today.some((e) => hour(e) === h)).map((h) => ({ h, hm: `${String(h).padStart(2, '0')}:00`, gone: true }))]
+    .sort((a, b) => toMin(b.hm) - toMin(a.hm));
+  const how = { light: 'Spoke, in the simple voice', bell: 'Bells and a notification', device: "Spoke, in the iPhone's voice" };
+  return (
+    <div className="card vcheck">
+      <div className="row-between"><h2 className="h2">Hourly voice</h2><button className="btn ghost xs" onClick={load}>Refresh</button></div>
+      <p className="vnow">{d.next ? <><b>If your iPhone asks now, it says:</b> {d.next}</> : <><b>If your iPhone asks now, it stays quiet:</b> {d.why.toLowerCase()}.</>}</p>
+      {d.voice !== 'good' && <p className="hint">{d.voice === 'light' ? "Today's good voice is used up. A simpler one speaks until tomorrow." : 'No voice left today. You get two bells and a notification instead.'}</p>}
+      {!first ? <p className="hint">Your iPhone has not asked yet since this update. Look again after the next full hour.</p>
+        : rows.length === 0 ? <p className="hint">Nothing yet today.</p>
+          : (all ? rows : rows.slice(0, 5)).map((e) => (
+            <div key={e.hm + (e.at || '')} className={`vrow ${e.gone ? 'gone' : e.say ? 'ok' : ''}`}><b>{nice(e.hm)}</b><span>{e.gone ? 'Your iPhone did not ask' : e.say ? <>{how[e.by] || 'Spoke'}<em>{e.say}</em></> : <>Quiet<em>{e.why}</em></>}</span></div>
+          ))}
+      {rows.length > 5 && <button className="link" onClick={() => setAll(!all)}>{all ? 'Less' : `${rows.length - 5} more`}</button>}
+      {rows.some((e) => e.gone) && <p className="hint">Did not ask: the shortcut did not run on the iPhone. Open Shortcuts → Automation, tap that hour, and choose Run Immediately.</p>}
+    </div>
+  );
+}
+
 function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
   const [links, setLinks] = useState(false);
   const [ai, setAi] = useState(false);
@@ -2184,10 +2217,10 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
     ['Lock-screen widget (for Scriptable)', `/api/widget?k=${keyVal}`],
   ];
   return (
-    <div className="overlay">
-      <div className="wrap">
-        <div className="row-between"><h1 className="h1">Settings</h1><button className="btn ghost xs" onClick={onClose}>Done</button></div>
-
+    <div className="overlay" role="dialog" aria-label="Settings">
+      <div className="setbar"><h1 className="h1">Settings</h1><button onClick={onClose}>Done</button></div>
+      <div className="setscroll"><div className="wrap">
+        <VoiceCheck api={api} />
         <PushCard api={api} />
 
         <div className="card">
@@ -2229,7 +2262,8 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
             <p className="hint">Gemini's free tier may use what it gets to improve Google's products.</p>
           </>}
         </div>
-      </div>
+      </div></div>
+      <div className="setfoot"><button className="btn primary" onClick={onClose}>Done</button></div>
     </div>
   );
 }

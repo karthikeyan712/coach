@@ -1,6 +1,6 @@
 import { authed, deny, body } from '@/lib/auth';
 import { loadState, saveTts } from '@/lib/store';
-import { VOICES, DEFAULT_VOICE, ttsReady, silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
+import { VOICES, DEFAULT_VOICE, ttsReady, silence, synthesize, voiceMode, APP_CHARS, recordTts, redact, resolveVoice } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req) {
@@ -18,7 +18,7 @@ export async function POST(req) {
   let saved = {}, state = null;
   try { state = await loadState(); saved = state.settings || {}; } catch {}
   // Over today's free allowance (or Cloudflare just failed): say so, the app then uses the phone's voice.
-  if (state && voiceMode(state) === 'device') return Response.json({ error: 'Natural voice paused for now, using the phone voice' }, { status: 429 });
+  if (state && voiceMode(state, APP_CHARS) === 'device') return Response.json({ error: 'Natural voice paused for now, using the phone voice' }, { status: 429 });
   // Shortcuts send only the text: use the voice picked in the app (saved in settings).
   const voice = resolveVoice(state, b.voice || saved.cloudVoice);
   const spoken = redact(text, state?.profile);
