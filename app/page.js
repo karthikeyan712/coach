@@ -632,10 +632,13 @@ export default function App() {
 
   const tDay = dayOf(today);
   const focus = tDay.focus;
+  const look = (asleep && !morning) || focus || tab === 'play' ? '' : `day t-${rescue ? 'now t-solid' : tab === 'review' ? 'you' : tab}`;
   const shared = { state, today, tomorrow, dayOf, tick, current, setBlock, setInbox, setTask, dropTask, removeBlock, editBlock, openNew, editRoutine, commit, patchDay, api, load, setErr, setTab, startTask, setRescue, say, setToast, line, coach, tickBlock, sleepCall, tickGoalTask, addGoalTask, playing, setFun, prog };
 
   return (
     <>
+      <Look name={look} />
+      {look && <div className="nbar" />}
       {asleep && !morning ? (
         <SleepScreen at={state.sleeping.at} sleepCall={sleepCall} />
       ) : focus ? (
@@ -710,7 +713,6 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   const day = dayOf(today);
   const [tapped, setTapped] = useState(''); // what you just did: she reacts for a few seconds
   useEffect(() => { if (!tapped) return; const t = setTimeout(() => setTapped(''), 9000); return () => clearTimeout(t); }, [tapped]);
-  useEffect(() => { document.documentElement.classList.add('day'); return () => document.documentElement.classList.remove('day'); }, []);
   const everything = sortBlocks(day.blocks), blocks = everything.filter((b) => !isPlayBlock(b)); // Play has its own card
   const playIsOn = current && isPlayBlock(current) && !playing;
   const [smaller, setSmaller] = useState(null);
@@ -775,7 +777,6 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
 
   return (
     <div className="nowp">
-      <div className="nbar" />
       <div className="nchips">
         <SilentSwitch settings={state.settings} commit={commit} />
         <button className={`chip-btn ${day.mvd ? 'gold' : ''}`} aria-pressed={!!day.mvd} onClick={() => patchDay(today, { mvd: !day.mvd })}>{day.mvd ? 'Low-energy day on' : 'Low-energy day'}</button>
@@ -885,6 +886,16 @@ function Swiper({ children, first = 'Task' }) {
       {slides.length > 1 && <div className="dots">{(first === 'Play' ? ['Play', 'Task'] : ['Task', 'Play']).map((l, i) => <button key={l} className={at === i ? 'on' : ''} onClick={() => go(i)}>{l}</button>)}</div>}
     </div>
   );
+}
+// Which colours the page wears. Play, focus and sleep are dark; the rest is paper with one strong colour per page.
+function Look({ name }) {
+  useEffect(() => {
+    const h = document.documentElement, on = () => h.classList.toggle('scrolled', window.scrollY > 40);
+    const list = name.split(' ').filter(Boolean); h.classList.add(...list); window.scrollTo(0, 0); on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => { h.classList.remove(...list, 'scrolled'); window.removeEventListener('scroll', on); };
+  }, [name]);
+  return null;
 }
 // The coach's scene: her picture, her words in a bubble, and one title.
 const sizeOf = (t = '') => (t.length > 60 ? 'xs' : t.length > 34 ? 's' : t.length > 20 ? 'm' : 'l');
@@ -1024,10 +1035,10 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
       <div className="focus-mid">
         <Peek her={focusCoach(worked, past)} />
         <svg width="200" height="200" viewBox="0 0 200 200" aria-hidden="true">
-          <circle cx="100" cy="100" r="86" fill="none" stroke="#2F2358" strokeWidth="10" />
-          <circle cx="100" cy="100" r="86" fill="none" stroke={past ? '#3ECF8E' : '#B79BFF'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
-          <text x="100" y="92" textAnchor="middle" fill="#CBBFE6" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="600" fontSize="15">{past ? 'Working' : 'First 10 min'}</text>
-          <text x="100" y="128" textAnchor="middle" fill="#F7F2FF" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="700" fontSize="34">{past ? minsText(worked) : `till ${timeOf(focus.endsAt).replace(' AM', '').replace(' PM', '')}`}</text>
+          <circle cx="100" cy="100" r="86" fill="none" stroke="#24594F" strokeWidth="10" />
+          <circle cx="100" cy="100" r="86" fill="none" stroke={past ? '#4FCF98' : '#FFCB52'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
+          <text x="100" y="92" textAnchor="middle" fill="#CFE3DB" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="600" fontSize="15">{past ? 'Working' : 'First 10 min'}</text>
+          <text x="100" y="128" textAnchor="middle" fill="#FFF8EC" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="700" fontSize="34">{past ? minsText(worked) : `till ${timeOf(focus.endsAt).replace(' AM', '').replace(' PM', '')}`}</text>
         </svg>
         <h1 className="focus-title">{focus.title}</h1>
         {focus.detail && <p className="hero-detail" style={{ textAlign: 'center' }}><span>Start with:</span> {focus.detail}</p>}
@@ -1251,7 +1262,7 @@ function GoalSteps({ state, today, date, word, commit, setTab, tickGoalTask, add
   const inDay = (t) => (state.days?.[date]?.blocks || []).some((b) => b.goalTaskId === t.id);
   const bare = goals.filter((g) => !all.some((t) => t.goalId === g.id)).length;
   return (
-    <Screen title="Goal steps" onBack={onBack}>
+    <Screen tone="paper blue" title="Goal steps" onBack={onBack}>
       {goals.filter((g) => all.some((t) => t.goalId === g.id)).map((g) => {
         const mine = all.filter((t) => t.goalId === g.id), steps = mine.filter((t) => !t.perWeek);
         const left = [...mine.filter((t) => t.perWeek), ...steps.filter((t) => !t.done)];
@@ -1283,7 +1294,7 @@ function LooseTasks({ state, commit, setToast, setEditing, tick, tom, word, onBa
   };
   const clear = () => { const old = state.inbox; commit({ inbox: old.filter((t) => t.done) }); setToast({ text: `Cleared ${open.length} tasks`, undo: () => commit({ inbox: old }) }); };
   return (
-    <Screen title="No time yet" side={open.length > 1 && <button className="plink" onClick={clear}>Clear all</button>} onBack={onBack}>
+    <Screen tone="paper blue" title="No time yet" side={open.length > 1 && <button className="plink" onClick={clear}>Clear all</button>} onBack={onBack}>
       <Field value={text} onChange={setText} placeholder="Add a task" onEnter={add} />
       {text.trim() && <button className="btn primary" onClick={add}>Add</button>}
       {open.length ? <div className="plist">{open.map((t) => (
@@ -1316,11 +1327,11 @@ const ICONS = {
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, mail: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7l8 6 8-6" /></>,
 };
 const Ico = ({ n, s = 26 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
-function Screen({ title, side, onBack, children, fill, her: mine, sub }) {
+function Screen({ title, side, onBack, children, fill, her: mine, sub, tone = '' }) {
   const box = useRef(null), [her, tap] = useTap(mine);
   useEffect(() => { box.current?.scrollTo(0, 0); }, [title]); // a new screen always starts at the top
   return (
-    <div className="pscreen" ref={box}><div className={`pscreen-in ${fill ? 'fill' : ''}`}>
+    <div className={`pscreen ${tone}`} ref={box}><div className={`pscreen-in ${fill ? 'fill' : ''}`}>
       {her ? (
         <div className={`scene ascene ${her.who}`}>
           <Woman her={her} onTap={tap} />
@@ -1527,7 +1538,7 @@ function ReadScreen({ state, today, dayOf, commit, setToast, onBack, onGo, n = n
     setToast(`You're ready for approach ${n + 1}.`); onBack();
   };
   return (
-    <Screen title={`Read for approach ${n + 1}`} onBack={onBack}>
+    <Screen tone="paper green" title={`Read for approach ${n + 1}`} onBack={onBack}>
       <Peek her={{ who: 'zoya', mood: 'read', say: 'Five minutes together. Then sleep.' }} />
       <div className="ppractice"><b>Next: approach {n + 1}</b>{a.name}<em>{a.goal}</em></div>
       <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>1. The chapter</p><h2 className="h2">{c.name}</h2><ChapterText i={ci} /></div>
@@ -1546,7 +1557,7 @@ function WeekScreen({ state, today, onBack }) {
   const diff = w.chats - w.before;
   const Row = ({ name, children }) => <div className="prow still"><span>{name}</span><b>{children}</b></div>;
   return (
-    <Screen title={ago ? 'Last week' : 'This week'} side={<button className="plink" onClick={() => setAgo(ago ? 0 : 1)}>{ago ? 'This week' : 'Last week'}</button>} onBack={onBack}>
+    <Screen tone="paper rose" title={ago ? 'Last week' : 'This week'} side={<button className="plink" onClick={() => setAgo(ago ? 0 : 1)}>{ago ? 'This week' : 'Last week'}</button>} onBack={onBack}>
       {!ago && <Peek her={weekCoach(w.chats, w.before)} />}
       <div className="pcount"><div><b>{w.chats}</b><span>of {w.target} chats</span></div><i><u style={{ width: `${Math.min(100, (w.chats / w.target) * 100)}%` }} /></i>
         <p className="psub">{!w.before ? 'Your chats show up here as you log them.' : ago ? `The week before: ${w.before}.` : diff > 0 ? `Already ${diff} more than all of last week.` : diff === 0 ? 'Same as all of last week.' : `Last week you had ${w.before}.`}</p></div>
@@ -1613,7 +1624,7 @@ function LogScreen({ state, today, tick, commit, setToast, onBack, onSaved }) {
   }
   const Opt = ({ on, set, children }) => <button className={`popt ${on ? 'on' : ''}`} aria-pressed={on} onClick={set}>{children}</button>;
   return (
-    <Screen title="Log a chat" onBack={onBack} fill>
+    <Screen tone="paper rose" title="Log a chat" onBack={onBack} fill>
       <h2 className="pq">How long was it?</h2>
       <div className="popts three">{LENGTHS.map(([id, l]) => <Opt key={id} on={long === id} set={() => setLong(id)}>{l}</Opt>)}</div>
       <h2 className="pq">What worked?</h2>
@@ -1648,7 +1659,7 @@ function LineScreen({ state, commit, title, sets, dark, onBack }) {
   const kind = (x) => (isJoke(x) ? 'Joke' : fromBook(x) ? 'From your book' : isFav(x) ? 'Works for you' : '');
   const go = (id) => { setK(id); setN(0); };
   return (
-    <Screen title={title} onBack={onBack} fill={!all}>
+    <Screen tone={dark ? 'wine' : 'paper blue'} title={title} onBack={onBack} fill={!all}>
       {sets.length > 1 && <div className="pseg">{sets.map(([name, gs], i) => <button key={name} className={t === i ? 'on' : ''} onClick={() => { setT(i); go(gs[0][0]); }}>{name}</button>)}</div>}
       <div className="ppills">{favs.length > 0 && <button className={k === 'fav' ? 'on' : ''} onClick={() => go('fav')}>★ My best</button>}{groups.map((x) => <button key={x[0]} className={k === x[0] ? 'on' : ''} onClick={() => go(x[0])}>{catName(x[1])}</button>)}</div>
       {all ? (
@@ -1817,12 +1828,12 @@ function LearnScreen({ state, commit, setToast, onBack }) {
   const go = (i) => { commit({ playStep: i }); setAll(false); };
   const mins = Math.max(1, Math.round(CHAPTERS[at].flatMap((x) => [x[0], ...x[1]]).join(' ').split(' ').length / 130));
   if (all) return (
-    <Screen title="All chapters" side={<button className="plink" onClick={() => setAll(false)}>Close</button>} onBack={() => setAll(false)}>
+    <Screen tone="paper green" title="All chapters" side={<button className="plink" onClick={() => setAll(false)}>Close</button>} onBack={() => setAll(false)}>
       <div>{STEPS.map((x, i) => <button key={x.name} className={`chap ${i === at ? 'on' : ''}`} onClick={() => go(i)}><i>{i < at ? '✓' : i + 1}</i><span>{x.name}<em>{x.src}</em></span></button>)}</div>
     </Screen>
   );
   return (
-    <Screen title={`Chapter ${at + 1} of ${STEPS.length}`} side={<button className="plink" onClick={() => setAll(true)}>All chapters</button>} onBack={onBack}>
+    <Screen tone="paper green" title={`Chapter ${at + 1} of ${STEPS.length}`} side={<button className="plink" onClick={() => setAll(true)}>All chapters</button>} onBack={onBack}>
       <div key={at}><h2 className="ptitle">{c.name}</h2><p className="psub" style={{ marginTop: 6 }}>{c.src} · {mins} min</p></div>
       <ChapterText i={at} />
       {c.lines.length > 0 && <div className="plines"><span>Lines from this chapter</span>{c.lines.map((x) => <button key={x} onClick={() => speakPrivate(x)}>{x}</button>)}</div>}
@@ -1857,7 +1868,7 @@ function TipsScreen({ onBack }) {
   const [open, setOpen] = useState('');
   const body = (id, list) => (id === 'ask' ? <div className="pocket">{POCKET.map(([a, b]) => <div key={a}><b>{a}</b><span>{b}</span></div>)}</div> : <ul>{list.map((x) => <li key={x}>{x}</li>)}</ul>);
   return (
-    <Screen title="Tips" onBack={onBack}>
+    <Screen tone="paper ochre" title="Tips" onBack={onBack}>
       <Peek her={{ who: 'maya', mood: 'talk', say: 'Watch her body, not only her words.' }} />
       <div className="pcard pad"><h2 className="h2">Is she into it?</h2>
         <div className="signs"><div><b className="g">Go on</b><ul>{SIGNS.go.map((x) => <li key={x}>{x}</li>)}</ul></div><div><b className="b">Ease off</b><ul>{SIGNS.stop.map((x) => <li key={x}>{x}</li>)}</ul></div></div>
@@ -1973,7 +1984,7 @@ function SleepCard({ state, tick, today, sleepCall }) {
     </div>
   );
 }
-const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#B79BFF', 'Good'], [5, '#3ECF8E', 'Great']];
+const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#5AA9D6', 'Good'], [5, '#3ECF8E', 'Great']];
 function ReviewView({ today, dayOf, api, load, setErr, say, goTomorrow, onBack }) {
   const [wins, setWins] = useState('');
   const [score, setScore] = useState(0);
@@ -2305,7 +2316,7 @@ function YouTab({ state, today, tick, sleepCall, load, setToast, commit, editRou
   const setProj = (i) => (e) => { const projects = p.projects.slice(); projects[i] = e.target.value; setP({ ...p, projects }); setSaved(false); };
   const routines = (state.routines || []).slice().sort((a, b) => toMin(a.start) - toMin(b.start));
   return (
-    <>
+    <div className="you">
       <div className="row-between"><h1 className="h1">You</h1><button className="btn ghost xs" onClick={() => setSettings(true)}>⚙ Settings</button></div>
 
       <CoachesCard state={state} today={today} />
@@ -2355,6 +2366,6 @@ function YouTab({ state, today, tick, sleepCall, load, setToast, commit, editRou
       <SleepCard state={state} tick={tick} today={today} sleepCall={sleepCall} />
 
       {settings && <Settings {...{ state, commit, keyVal, voice, toggleVoice, api }} onClose={() => setSettings(false)} />}
-    </>
+    </div>
   );
 }
