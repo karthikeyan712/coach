@@ -1,6 +1,6 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
-import { PLAY, doneToday, playSay } from '@/lib/approach';
+import { PLAY, doneToday, playSay, tripMins } from '@/lib/approach';
 import { spokenNow, now, locate, isQuiet, materialize, toMin, workDay, playNow } from '@/lib/coach';
 import { silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
@@ -12,6 +12,8 @@ export const dynamic = 'force-dynamic';
 //  - 6-11 PM, all tasks finished for the day, no review yet -> "day's done, do your review"
 function hourlyText(state, n) {
   if (isQuiet(state)) return '';
+  const trip = tripMins(state);
+  if (trip >= 0 && trip < 60) return ''; // you're talking to someone: not a word
   const full = state.days[n.date], day = workDay(full), pb = playNow(full, n.mins);
   // Play mode: no task talk. Your approach at Play time and once more an hour later, then quiet: you may be talking to her.
   if (day?.fun?.on) {

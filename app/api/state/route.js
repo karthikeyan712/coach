@@ -29,7 +29,8 @@ export async function PUT(req) {
   if (typeof patch.playStep === 'number') state.playStep = Math.max(0, patch.playStep);
   if (patch.audit) state.audit = { ...state.audit, ...patch.audit };
   if (Array.isArray(patch.chatLog)) state.chatLog = patch.chatLog;
-  if (patch.approach && Array.isArray(patch.approach.log)) state.approach = { at: Math.min(30, Math.max(0, Number(patch.approach.at) || 0)), log: patch.approach.log };
+  if (patch.approach && Array.isArray(patch.approach.log)) state.approach = { at: Math.min(30, Math.max(0, Number(patch.approach.at) || 0)), log: patch.approach.log, ...(patch.approach.carry ? { carry: String(patch.approach.carry).slice(0, 160) } : {}) };
+  if ('out' in patch) state.out = patch.out;
   if (Array.isArray(patch.favs)) state.favs = patch.favs;
   if ('mystery' in patch) state.mystery = patch.mystery;
   for (const d of [patch.day, ...(patch.days || [])]) {

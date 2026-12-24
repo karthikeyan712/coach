@@ -1,7 +1,7 @@
 import { authed, deny } from '@/lib/auth';
 import { loadState, saveState } from '@/lib/store';
 import { stepOf, funProgress, funLine } from '@/lib/play';
-import { PLAY, isPlayBlock, doneToday, playPush } from '@/lib/approach';
+import { PLAY, TRIP, isPlayBlock, doneToday, playPush, tripMins, linePush } from '@/lib/approach';
 import { styleLine } from '@/lib/styles';
 import { styleKey, isAsleep, now, toMin, materialize, closeFocus, pickTask, nice12 } from '@/lib/coach';
 import { MAX_TASK } from '@/lib/goals';
@@ -34,6 +34,14 @@ export async function GET(req) {
     once(`fend:${f.startedAt}`, { title: '1 hour done ✓ Timer stopped', body: `${f.title}: 1 hour logged. Finished it? Tick it off in Coach. Then take a break.` });
   }
 
+  // You're out: the lock screen holds one line and nothing else. The second line comes once, then "how did it go?".
+  const trip = tripMins(state);
+  if (trip >= 0 && trip < TRIP.ask) {
+    if (trip >= TRIP.next && trip < 15 && state.out.next) once(`line2:${state.out.at}`, { ...linePush(state.out.next), tag: 'line', url: '/?tab=play&open=approach', urgent: true });
+    return finish();
+  }
+  if (trip >= TRIP.ask && trip < 60) once(`after:${state.out.at}`, { title: 'How did it go?', body: 'One minute, while you still remember it.', tag: 'line', url: '/?tab=play&open=after' });
+
   // Work done: time for fun. Said once a day.
   const prog = funProgress(day);
   if (prog.earned && !day.fun?.told && !day.focus && n.mins >= 12 * 60) once('fun', { title: 'You earned it 🎉 Time for fun', body: funLine(style, prog), url: '/?tab=play' });
@@ -55,7 +63,7 @@ export async function GET(req) {
   for (const b of f ? [] : (day.blocks || []).filter((x) => isPlayBlock(x) && !x.done && !x.skipped)) {
     const at = (m) => n.mins >= m && n.mins - m < 6;
     if (b.routineId === PLAY) {
-      if (doneToday(state, n.date)) continue;
+      if (doneToday(state, n.date) || trip >= 0) continue; // done, or already out
       if (at(toMin(b.start))) once('play', { ...playPush(state), url: '/?tab=play&open=approach' });
       if (at(toMin(b.end))) once('play2', { title: 'Not yet? Ten minutes is enough', body: 'Shoes on, one hello, back home. Tap for your line.', url: '/?tab=play&open=approach' });
     } else if (at(toMin(b.start))) once('read', { title: 'Read for tomorrow, 5 minutes', body: 'So you know what to say on your next approach.', url: '/?tab=play&open=read' });

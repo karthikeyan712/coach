@@ -485,3 +485,15 @@ button:active:not(:disabled) { transform: scale(0.96); filter: brightness(1.18);
 .pcard.psealed .h2 { display: block; }
 .pwhen { font-size: 15px; font-weight: 600; color: #f3e2b8; margin-top: -4px; }
 .playchip { margin-top: 6px; min-height: 36px; padding: 6px 12px; border-radius: 10px; background: #33182a; color: #ffb0d6; font-size: 14px; font-weight: 600; text-align: left; }
+
+/* Before, during, after */
+.plearn { background: #181b23; border-radius: 24px; padding: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.plearn .row-between { width: 100%; }
+.plearnt { background: none; padding: 0; text-align: left; width: 100%; font: 600 24px/1.35 var(--head); color: #fff; min-height: 64px; }
+.plearnt.off { border: 2px dashed #38418a; border-radius: 16px; text-align: center; }
+.plearnt em { font: 600 16px/1.4 inherit; font-size: 16px; font-style: normal; color: #c5ceff; }
+.papbar.one { grid-template-columns: 1fr; }
+.pcould { display: flex; flex-direction: column; gap: 12px; } .pcould > * { margin: 0; }
+.ppills.wrap { flex-wrap: wrap; overflow: visible; }
+.plines button.on { border-color: var(--green); background: #12291f; }
+.plines button i { display: block; font-style: normal; font-size: 13px; font-weight: 600; color: var(--blue); margin-bottom: 3px; }

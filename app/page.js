@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
 import { LINES, HEAT, AUDIT, TIPS, clean, fromBook, isJoke, mixed } from '@/lib/lines';
-import { STAGES, APPROACHES, HER, BLANK, PREP, PLAY, READING, apAt, fearChange, approachScript, isPlayBlock, nextApproach, doneToday, playSay, readSay } from '@/lib/approach';
+import { STAGES, APPROACHES, HER, BLANK, PREP, PLAY, READING, apAt, fearChange, approachScript, isPlayBlock, nextApproach, doneToday, playSay, readSay, RULES, ANYTIME, STUCK, tripMins } from '@/lib/approach';
 import { DATES, weekLook } from '@/lib/outside';
 import { STEPS, SIGNS, POCKET, DICE, SEALED, stepOf, rollDice, newMystery, funProgress, funLine, LENGTHS, WORKED, WEEK_TARGET, bestThing, COACH_VOICES, coachScript, COACH_BACK } from '@/lib/play';
 import { DAY_START, MAX_TASK, TERMS, toMin, fitBlocks, newGoal, syncGoalTasks, nextGoalTasks, goalBlock } from '@/lib/goals';
@@ -437,6 +437,7 @@ export default function App() {
       if (patch.audit) st.audit = { ...st.audit, ...patch.audit };
       if (patch.chatLog) st.chatLog = patch.chatLog;
       if (patch.approach) st.approach = patch.approach;
+      if ('out' in patch) st.out = patch.out;
       if (patch.favs) st.favs = patch.favs;
       if ('mystery' in patch) st.mystery = patch.mystery;
       if (patch.courageLog) st.courageLog = patch.courageLog;
@@ -1314,11 +1315,11 @@ function PlayTab(props) {
   const ap = apAt(state);
   const best = bestThing(state.chatLog);
   const slot = (props.dayOf(today).blocks || []).find((b) => b.routineId === PLAY);
-  const did = doneToday(state, today);
+  const did = doneToday(state, today), away = tripMins(state) >= 0;
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
-  if (scr === 'approach') return <ApproachScreen {...props} onBack={back} />;
+  if (scr === 'approach' || scr === 'after') return <ApproachScreen {...props} start={scr === 'after' ? 'did' : ''} onBack={back} />;
   if (scr === 'read') return <ReadScreen {...props} onBack={back} onGo={() => setScr('approach')} />;
   if (scr === 'week') return <WeekScreen {...props} onBack={back} />;
   if (scr === 'blank') return <BlankScreen onBack={back} />;
@@ -1338,7 +1339,7 @@ function PlayTab(props) {
         <b>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</b>
         <span className="pwhen">{did ? '✓ You did one today. More is a bonus.' : slot && !slot.done ? `Play time today, ${nice(slot.start)}` : 'One a day'}</span>
         <i className="pbarline"><u style={{ width: `${(ap / APPROACHES.length) * 100}%` }} /></i>
-        <span className="pgoin">{ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
+        <span className="pgoin">{away ? 'How did it go?' : ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
       </button>
       <div className="ptwo">
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
@@ -1358,12 +1359,14 @@ function PlayTab(props) {
 
 // ---- The 30 approaches: one new skill each time.
 function ApproachScreen(props) {
-  const { state, today, tick, commit, setToast, onBack } = props;
+  const { state, today, tick, commit, setToast, onBack, start } = props;
   const at = apAt(state);
   const log = state.approach?.log || [];
-  const [n, setN] = useState(at < APPROACHES.length ? at : -1); // -1 = the list
-  const [mode, setMode] = useState(''); // '' | ear | did | small | won
+  const out = tripMins(state) >= 0 ? state.out : null; // you tapped "I'm going now" and haven't told me how it went
+  const [n, setN] = useState(out ? out.n : at < APPROACHES.length ? at : -1); // -1 = the list
+  const [mode, setMode] = useState(start || (out ? 'away' : '')); // '' | learn | away | ear | did | small | won | almost
   const [k, setK] = useState(0);
+  const [sent, setSent] = useState(null); // phones that got the line
   const a = APPROACHES[n];
   const lines = a ? approachLines(n) : [];
   const open = (i) => { setN(i); setMode(''); setK(0); };
@@ -1393,26 +1396,38 @@ function ApproachScreen(props) {
   if (mode === 'blank') return <BlankScreen onBack={() => setMode('')} />;
   if (mode === 'read') return <ReadScreen {...props} n={n} onBack={() => setMode('')} onGo={() => setMode('')} />;
   if (mode === 'dates') return <DatesScreen setToast={setToast} onBack={() => setMode('')} />;
-  if (mode === 'did') return <ApproachLog a={a} onBack={() => setMode('')} onSave={(e) => {
+  const froze = () => { commit({ out: null }); setMode('small'); };
+  if (mode === 'learn') return <LearnIt {...props} n={n} from={clean(lines[k])} onBack={() => setMode('')} onGone={(s) => { setSent(s); setMode('away'); }} />;
+  if (mode === 'away') return <Away {...props} sent={sent} line={out?.line || clean(lines[k])} onBack={onBack} onDid={() => setMode('did')} onFroze={froze} />;
+  if (mode === 'did') return <ApproachLog a={a} onBack={() => setMode(out ? 'away' : '')} onSave={(e) => {
     const line = e.note.trim();
     const nx = n === at && e.passed ? at + 1 : at;
     const day = props.dayOf(today);
     commit({
       ...((day.blocks || []).some((b) => b.routineId === PLAY && !b.done) ? { days: [{ ...day, blocks: day.blocks.map((b) => (b.routineId === PLAY ? { ...b, done: true } : b)) }] } : {}), // Play time is done for today
-      approach: { at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: e.passed, her: e.her, fear: e.fear, worked: e.worked, note: line }] },
+      out: null,
+      approach: { ...state.approach, at: nx, log: [...log, { n, date: today, hm: tick.hm, did: true, passed: e.passed, her: e.her, fear: e.fear, worked: e.worked, note: line }] },
       chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: e.worked, note: line }],
       courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
       ...(line && !(state.favs || []).includes(line) ? { favs: [line, ...(state.favs || [])] } : {}),
     });
-    if (e.passed) setMode('won'); else { setMode(''); setToast('Saved. You went, and that counts. Same one again.'); }
+    setMode(e.passed ? 'won' : 'almost');
   }} />;
+  if (mode === 'almost') return (
+    <Screen title="You went" onBack={onBack}>
+      <div className="ppractice"><b>That counts.</b>Same approach again next time, with a better line.</div>
+      <CouldHaveSaid {...props} n={n} />
+      <div className="pstack"><button className="pbtn gold tall" onClick={() => setMode('')}>Back to the approach</button><button className="pbtn" onClick={onBack}>Enough for now</button></div>
+    </Screen>
+  );
   if (mode === 'won') {
     const nx = APPROACHES[n + 1];
     const stageDone = !nx || nx.stage !== a.stage;
     return (
-      <Screen title={`Approach ${n + 1} done`} onBack={onBack} fill>
+      <Screen title={`Approach ${n + 1} done`} onBack={onBack}>
         <div className="pcoach"><span>{stageDone ? `Level complete: ${STAGES[a.stage][0]}` : 'New skill'}</span><b>Now you can {a.skill}.</b>
           <p>{stageDone ? `${STAGES[a.stage][1]}. ` : ''}{nx ? '' : 'That was all 30. You are not the same man who started with "hi".'}</p></div>
+        <CouldHaveSaid {...props} n={n} />
         {nx && <div className="ppractice"><b>Next: approach {n + 2}</b>{nx.name}. {nx.goal}</div>}
         <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>Go to the next one</button>}<button className="pbtn" onClick={onBack}>Enough for now</button></div>
       </Screen>
@@ -1437,9 +1452,79 @@ function ApproachScreen(props) {
       </div>
       <div className="popts three"><button className="pbtn" onClick={() => setMode('read')}>Read first</button><button className="pbtn" onClick={() => setMode('blank')}>I went blank</button><button className="pbtn" onClick={() => setMode('ear')}>Coach me</button></div>
       {n >= 25 && n <= 28 && <button className="pbtn soft" onClick={() => setMode('dates')}><Ico n="heart" s={22} />Date plans</button>}
-      {n > at && <button className="plink" onClick={() => { commit({ approach: { at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
-      <div className="papbar"><button className="pbtn line" onClick={() => { setMode('small'); window.scrollTo(0, 0); document.querySelector('.pscreen')?.scrollTo({ top: 0, behavior: 'smooth' }); }}>I froze</button><button className="pbtn gold" onClick={() => setMode('did')}>I did it</button></div>
+      {n > at && <button className="plink" onClick={() => { commit({ approach: { ...state.approach, at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
+      <div className="papbar"><button className="pbtn line" onClick={() => setMode('did')}>I did it</button><button className="pbtn gold" onClick={() => setMode('learn')}>Learn it, then go</button></div>
     </Screen>
+  );
+}
+// Before: two lines and three rules, in your head. One screen, one button.
+function LearnIt({ state, n, from, api, load, setToast, onBack, onGone }) {
+  const mine = approachLines(n).map(clean), a = APPROACHES[n];
+  const spare = [...(state.approach?.carry ? [state.approach.carry] : []), ...ANYTIME[a.stage]];
+  const [i, setI] = useState(Math.max(0, mine.indexOf(from)));
+  const [j, setJ] = useState(state.approach?.carry ? 0 : (state.approach?.log || []).length % spare.length);
+  const [hide, setHide] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true);
+    try { const r = await api('/api/go', { method: 'POST', body: JSON.stringify({ n, line: mine[i], next: spare[j] }) }); await load(); onGone(r.sent); }
+    catch (e) { setToast(e.message); setBusy(false); }
+  }
+  const Line = ({ k, label, text, next }) => (
+    <div className="plearn"><span className="pk">{label}</span>
+      <button className={`plearnt ${hide ? 'off' : ''}`} aria-label={hide ? 'Show the line' : text} onClick={() => (hide ? setHide(false) : speakPrivate(text))}>{hide ? <em>Say it. Tap to check.</em> : text}</button>
+      {!hide && <div className="row-between"><button className="plink" onClick={() => speakPrivate(text)}>Hear it</button><button className="plink" onClick={next}>Another one</button></div>}
+    </div>);
+  return (
+    <Screen title="Learn it, then go" onBack={onBack}>
+      {Line({ label: 'Start with', text: mine[i], next: () => setI((i + 1) % mine.length) })}
+      {Line({ label: state.approach?.carry && j === 0 ? 'Later, from last time' : 'Later, works any time', text: spare[j], next: () => setJ((j + 1) % spare.length) })}
+      <button className="pbtn blue" onClick={() => setHide(!hide)}>{hide ? 'Show the lines' : 'Hide them, say both from memory'}</button>
+      <div className="pcard pad papinfo"><h2 className="h2">Only this in your head</h2>{RULES.map(([q, t], x) => <div key={q}><b className={['c-blue', 'c-pink', 'c-gold'][x]}>{q}</b><p>{t}</p></div>)}</div>
+      <div className="papbar one"><button className="pbtn gold" disabled={busy} onClick={go}>{busy ? 'Sending your line…' : "I'm going now"}</button></div>
+    </Screen>
+  );
+}
+// During: nothing to do here. The line is on the lock screen.
+function Away({ api, sent, line, onBack, onDid, onFroze }) {
+  const [phones, setPhones] = useState(null);
+  useEffect(() => { api('/api/push').then((r) => setPhones(r.ready ? r.devices : 0)).catch(() => {}); }, [api]);
+  const off = sent === null ? phones === 0 : !sent;
+  return (
+    <Screen title="Phone away. Go." onBack={onBack} fill>
+      <div className="pcoach"><span>Your line</span><b>{line}</b>
+        <p>{off ? 'It could not reach your lock screen. Check that notifications are on in You. You know the line anyway.' : 'It is on your lock screen now. In 5 to 10 minutes your second line takes its place. Nothing else comes until I ask how it went.'}</p></div>
+      <div className="pstack"><button className="pbtn gold tall" onClick={onDid}>How did it go?</button><button className="pbtn line" onClick={onFroze}>I froze</button></div>
+    </Screen>
+  );
+}
+// After: where it got stuck -> what you could have said. The AI only if you tap it.
+function CouldHaveSaid({ state, api, commit, setToast, n }) {
+  const [id, setId] = useState('');
+  const [text, setText] = useState('');
+  const [ai, setAi] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const carry = state.approach?.carry;
+  const take = (l) => { commit({ approach: { ...state.approach, carry: carry === l ? '' : l } }); if (carry !== l) setToast('Saved. It comes with you next time.'); };
+  async function ask() {
+    setBusy(true); setAi(null);
+    try { setAi(await api('/api/after', { method: 'POST', body: JSON.stringify({ n, text }) })); } catch (e) { setToast(e.message); }
+    setBusy(false);
+  }
+  const b = BLANK.find((x) => x[0] === id);
+  const Take = (l, when) => <button key={l} className={carry === l ? 'on' : ''} aria-pressed={carry === l} onClick={() => take(l)}>{when && <i>{when}</i>}{l}</button>;
+  return (
+    <div className="pcard pad pcould">
+      <h2 className="h2">What could I have said?</h2>
+      <p className="psub">Where did you get stuck? Tap a line to take it with you next time.</p>
+      <div className="ppills wrap">{STUCK.map(([x, l]) => <button key={x} className={id === x ? 'on' : ''} onClick={() => setId(id === x ? '' : x)}>{l}</button>)}</div>
+      {b && <div className="plines">{b[3].slice(0, 3).map((l) => Take(l))}</div>}
+      <div className="row-between"><b>Or tell me what happened</b><Tag ai /></div>
+      <Field area value={text} onChange={setText} placeholder="She said she just moved here, and then I went blank." />
+      <p className="psub">Leave out her name and number.</p>
+      <button className="pbtn blue" disabled={busy || text.trim().length < 10} onClick={ask}>{busy ? 'Thinking…' : 'Suggest better lines'}</button>
+      {ai && <>{ai.good && <p className="psum"><b className="c-green">Good: </b>{ai.good}</p>}<div className="plines">{ai.ideas.map((x) => Take(x.say, x.when))}</div></>}
+    </div>
   );
 }
 function ApproachLog({ a, onBack, onSave }) {
@@ -2175,8 +2260,8 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
         <div className="card">
           <button className="row-between plain" onClick={() => setAi(!ai)}><h2 className="h2">Privacy: what leaves the app</h2><span className="chev">{ai ? '▾' : '›'}</span></button>
           {ai && <>
-            <p style={{ margin: '12px 0 4px' }}><Tag ai /> When you plan: project names, task names, what you type in the plan box, your usual wake and sleep times. When you tap Make steps: those goals. At the end of the day: your wins.</p>
-            <p style={{ margin: '8px 0 0' }}><Tag /> Name, mission, notes, ideas, distractions, everything in Play, and sleep log. Never sent to Gemini.</p>
+            <p style={{ margin: '12px 0 4px' }}><Tag ai /> When you plan: project names, task names, what you type in the plan box, your usual wake and sleep times. When you tap Make steps: those goals. At the end of the day: your wins. When you tap Suggest better lines in Play: what you wrote about that one chat.</p>
+            <p style={{ margin: '8px 0 0' }}><Tag /> Name, mission, notes, ideas, distractions, everything else in Play, and sleep log. Never sent to Gemini.</p>
             <p className="hint">Gemini's free tier may use what it gets to improve Google's products.</p>
           </>}
         </div>
