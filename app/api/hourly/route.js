@@ -1,5 +1,5 @@
 import { authed, deny } from '@/lib/auth';
-import { loadState, saveState } from '@/lib/store';
+import { loadState, saveState, saveTts } from '@/lib/store';
 import { PLAY, doneToday, playSay, tripMins } from '@/lib/approach';
 import { spokenNow, now, locate, isQuiet, materialize, toMin, workDay, playNow } from '@/lib/coach';
 import { silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
@@ -49,7 +49,7 @@ export async function GET(req) {
     if (mode === 'device') return Response.json({ mode, note: 'Cloud voice is paused; the shortcut would use Zoe', downUntil: state.tts?.downUntil || null, chars: state.tts?.chars || 0 });
     const out = await synthesize(spoken, resolveVoice(state, state.settings?.cloudVoice));
     const bytes = out.data ? (out.data.byteLength ?? out.data.length ?? 0) : 0;
-    try { const fresh = await loadState(); recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice: resolveVoice(state, state.settings?.cloudVoice) }); await saveState(fresh); } catch {}
+    try { const fresh = await loadState(); recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice: resolveVoice(state, state.settings?.cloudVoice) }); await saveTts(fresh.tts); } catch {}
     return Response.json({ mode, spoken, ok: !out.error, error: out.error || null, status: out.status || null, contentType: out.type || null, bytes });
   }
   const quietWav = (why) => new Response(silence(), { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', ...(why ? { 'X-Coach-Error': why } : {}) } });
@@ -62,7 +62,7 @@ export async function GET(req) {
   try { // reload right before saving so we don't overwrite anything changed meanwhile
     const fresh = await loadState();
     recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice });
-    await saveState(fresh);
+    await saveTts(fresh.tts);
   } catch (e) { console.error('RECORD FAILED', e); }
   if (out.error) return quietWav(out.error); // the next hourly check will see mode "device" and use Zoe
   return new Response(out.data, { headers: { 'Content-Type': out.type, 'Cache-Control': 'no-store' } });

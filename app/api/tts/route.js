@@ -1,5 +1,5 @@
 import { authed, deny, body } from '@/lib/auth';
-import { loadState, saveState } from '@/lib/store';
+import { loadState, saveTts } from '@/lib/store';
 import { VOICES, DEFAULT_VOICE, ttsReady, silence, synthesize, voiceMode, recordTts, redact, resolveVoice } from '@/lib/tts';
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +26,7 @@ export async function POST(req) {
   try {
     const fresh = await loadState();
     recordTts(fresh, out.error ? { status: out.status } : { chars: spoken.length, voice });
-    await saveState(fresh);
+    await saveTts(fresh.tts);
   } catch {}
   if (out.error) return Response.json({ error: out.error }, { status: out.status });
   return new Response(out.data, { headers: { 'Content-Type': out.type, 'Cache-Control': 'private, max-age=86400' } });

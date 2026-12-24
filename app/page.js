@@ -1,4 +1,5 @@
 'use client';
+import { hubCoach, pageCoach, nowCoach, tapHer, warmth, planCoach, focusCoach, rescueCoach, reviewCoach, weekCoach, cheer, HER_VOICE, COACHES } from '@/lib/women';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
 import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
@@ -82,23 +83,24 @@ function unlockAudio() {
   player.play().catch(() => {});
 }
 function stopSpeaking() {
+  talking(''); if (player) player.onended = null;
   try { player?.pause(); } catch {}
   window.speechSynthesis?.cancel();
 }
-async function speak(text) {
+async function speak(text, as) { // as: a coach's voice for this one line
   if (!text || typeof window === 'undefined') return;
   const p = { rate: 1, pitch: 1.05, engine: 'cloud', ...voicePrefs() };
   const id = ++speakId;
   stopSpeaking();
   if (p.engine !== 'device' && !cloudOff) {
     try {
-      const k = `${p.cloudVoice || ''}|${text}`;
+      const cv = as || p.cloudVoice, k = `${cv || ''}|${text}`;
       let url = clips.get(k);
       if (!url) {
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-coach-key': localStorage.getItem('coachKey') || '' },
-          body: JSON.stringify({ text, voice: p.cloudVoice }),
+          body: JSON.stringify({ text, voice: cv }),
         });
         if (!res.ok) {
           if (res.status === 503 || res.status === 401) cloudOff = true;
@@ -118,15 +120,43 @@ async function speak(text) {
   }
   speakDevice(text, p);
 }
+// ---- The four women talk. Their ready-made lines are saved on the phone after the first time.
+let hush = false; // Silent is on, or you're asleep
+const talking = (who) => { if (typeof document !== 'undefined') document.documentElement.dataset.talk = who; };
+const herVoice = (who) => { try { return JSON.parse(localStorage.getItem('herVoices') || '{}')[who] || HER_VOICE[who][0]; } catch { return HER_VOICE[who][0]; } };
+async function speakHer(her, asked) { // asked: you tapped the words yourself, so it plays in Silent too
+  if (!her?.say || typeof window === 'undefined' || (hush && !asked)) return;
+  const [, rate, pitch] = HER_VOICE[her.who], p = voicePrefs(), id = ++speakId, end = () => { if (id === speakId) talking(''); };
+  stopSpeaking();
+  if (p.engine !== 'device' && !cloudOff) {
+    try {
+      const url = await coachClip(her.say, herVoice(her.who));
+      if (id !== speakId) return;
+      if (!player) { player = new Audio(); player.playsInline = true; }
+      followSlider();
+      player.src = url; player.playbackRate = rate * (p.rate || 1); player.onended = end;
+      talking(her.who);
+      await player.play();
+      return;
+    } catch { if (id !== speakId) return; talking(''); }
+  }
+  talking(her.who); speakDevice(her.say, { name: p.name, rate, pitch }, end);
+}
+// Said by itself once a day per place, so she greets you but doesn't nag.
+function greetOnce(place, date, her) {
+  try { const k = `greet:${place}`; if (localStorage.getItem(k) === date) return; localStorage.setItem(k, date); } catch { return; }
+  speakHer(her);
+}
 // Private lines: only ever the phone's own voice, never sent anywhere.
 function speakPrivate(text) { followSlider(); ++speakId; stopSpeaking(); speakDevice(text, { rate: 0.95, pitch: 1, ...voicePrefs() }); }
-function speakDevice(text, p) {
-  if (!window.speechSynthesis) return;
+function speakDevice(text, p, end) {
+  if (!window.speechSynthesis) return end?.();
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.voice = pickVoice(window.speechSynthesis.getVoices(), p.name);
   u.rate = p.rate;
   u.pitch = p.pitch;
+  if (end) { u.onend = end; u.onerror = end; }
   window.speechSynthesis.speak(u);
 }
 
@@ -400,6 +430,7 @@ export default function App() {
   const current = todayBlocks.find((b) => isPlayBlock(b) && !b.done && isOn(b)) || todayBlocks.find((b) => !isPlayBlock(b) && isOn(b));
   const asleep = !!state?.sleeping?.at; // everything off until you open the app after sleeping
   const silent = asleep || silentOn(state?.settings);
+  hush = silent;
   const coach = styleKey(state?.profile?.style, today); // today's coach
   const line = (kind, t) => styleLine(coach, kind, { t });
   const say = (t) => { if (!silent) speak(t); };
@@ -481,6 +512,17 @@ export default function App() {
   const earned = prog.earned && !state?.days?.[today]?.fun?.told && !state?.days?.[today]?.focus && !asleep && tick.mins >= 12 * 60;
   const setFun = (on) => { patchDay(today, { fun: { ...(dayOf(today).fun || {}), told: true, on } }); setTab(on ? 'play' : 'now'); if (on && !silent) sayApproach(state, today); };
   const [party, setParty] = useState(false);
+  const [pop, setPop] = useState(null); // a coach slides in
+  const seen = useRef(null);
+  useEffect(() => {
+    if (!state) return;
+    const w = warmth(state, today), was = seen.current;
+    seen.current = { today, at: Object.fromEntries(w.map((c) => [c.who, c.level])), done: w[0].n };
+    if (!was || was.today !== today) return;
+    const up = w.find((c) => c.level > was.at[c.who]);
+    if (up) { const x = { who: up.who, mood: up.mood, title: `${up.name}: ${up.stage}`, say: up.rise }; setTimeout(() => setPop(x), tab === 'plan' ? 0 : 3400); } // after the one who is talking now
+    else if (w[0].n > was.done && tab === 'plan') setPop(cheer(w[0].n));
+  }, [data, today]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (earned) { setParty(true); say(funLine(coach, prog)); } }, [earned]); // eslint-disable-line react-hooks/exhaustive-deps
   const wentPlay = useRef(false);
   useEffect(() => { if (playing && !wentPlay.current) { wentPlay.current = true; setTab('play'); } }, [playing]);
@@ -586,7 +628,7 @@ export default function App() {
       </div>
     );
   }
-  if (!state) return <div className="wrap center" style={{ paddingTop: 80 }}>{err ? <p className="err">{err}</p> : <span className="spin">◐</span>}</div>;
+  if (!state) return <div className="wrap center" style={{ paddingTop: 80 }}>{err ? <p className="err">{err}</p> : <div className="pwon"><Woman her={{ who: 'rhea', mood: 'laugh' }} full /></div>}</div>;
 
   const tDay = dayOf(today);
   const focus = tDay.focus;
@@ -604,8 +646,7 @@ export default function App() {
         <>
           <div className="wrap">
             {err && <p className="err" onClick={() => setErr('')}>{err} ✕</p>}
-            {tab === 'now' && morning && <MorningCard m={morning} onClose={() => setMorning(null)} />}
-            {tab === 'now' && <NowTab {...shared} />}
+            {tab === 'now' && <NowTab {...shared} morningCard={morning && <MorningCard m={morning} onClose={() => setMorning(null)} />} />}
             {tab === 'plan' && <PlanTab {...shared} {...{ setEditing, showTomorrow, setShowTomorrow }} />}
             {tab === 'play' && <PlayTab {...shared} />}
             {tab === 'review' && <ReviewView {...shared} goTomorrow={() => { setShowTomorrow(true); setTab('plan'); }} onBack={() => setTab('now')} />}
@@ -616,8 +657,8 @@ export default function App() {
               ['plan', 'Plan', <path key="a" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />],
               ['play', 'Play', <><path key="a" d="M4 5h16l-8 8z" /><path key="b" d="M12 13v7M8 20h8M8 9h8" /></>],
               ['you', 'You', <><circle key="a" cx="12" cy="8" r="4" /><path key="b" d="M4 21a8 8 0 0 1 16 0" /></>]].map(([id, l, icon]) => (
-              <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{icon}</svg>{l}
+              <button key={id} className={tab === id ? 'on' : ''} aria-label={l} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{icon}</svg>{tab === id && <span>{l}</span>}
               </button>
             ))}
           </nav>
@@ -626,7 +667,7 @@ export default function App() {
       {party && !focus && (
         <div className="party">
           <div className="party-in">
-            <div style={{ fontSize: 64 }}>🎉</div>
+            <div className="pwon"><Woman her={{ who: 'maya', mood: 'laugh' }} full /></div>
             <h1 className="focus-title">You earned it. Time for fun.</h1>
             <p className="sub" style={{ lineHeight: 1.5 }}>{funLine(coach, prog)}</p>
             <button className="btn gold start" onClick={() => { setParty(false); setFun(true); }}>Switch to Play mode</button>
@@ -635,6 +676,7 @@ export default function App() {
         </div>
       )}
       {editing && <TaskEditor key={editing.block.id || 'new'} editing={editing} onSave={saveEdit} onDelete={deleteEdit} onClose={() => setEditing(null)} />}
+      {pop && !asleep && !party && <Pop pop={pop} onClose={() => setPop(null)} />}
       {toast && <div className="toast" onClick={() => setToast('')}><span>{toast.text || toast}</span>{toast.undo && <button className="undo" onClick={() => { toast.undo(); setToast(''); }}>{toast.label || 'Undo'}</button>}</div>}
     </>
   );
@@ -664,17 +706,18 @@ function SilentSwitch({ settings, commit }) {
 }
 
 // ---------- NOW ----------
-function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall, playing, setFun }) {
+function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall, playing, setFun, morningCard }) {
   const day = dayOf(today);
+  const [tapped, setTapped] = useState(''); // what you just did: she reacts for a few seconds
+  useEffect(() => { if (!tapped) return; const t = setTimeout(() => setTapped(''), 9000); return () => clearTimeout(t); }, [tapped]);
+  useEffect(() => { document.documentElement.classList.add('day'); return () => document.documentElement.classList.remove('day'); }, []);
   const everything = sortBlocks(day.blocks), blocks = everything.filter((b) => !isPlayBlock(b)); // Play has its own card
   const playIsOn = current && isPlayBlock(current) && !playing;
   const [smaller, setSmaller] = useState(null);
   const [step, setStep] = useState('');
-  const greet = tick.mins < 720 ? 'Good morning' : tick.mins < 1020 ? 'Good afternoon' : 'Good evening';
   const picked = pickTask(state, day, today, tick.mins);
   const isCur = current && !isPlayBlock(current) && !current.done && !current.skipped && !SKIP_TYPES.includes(current.type);
   const hero = isCur ? { src: 'block', id: current.id, title: current.title, detail: current.detail || '', important: !!current.important, block: current } : picked;
-  const next = everything.find((b) => toMin(b.start) > tick.mins && !b.done && b.id !== hero?.id);
   const missed = blocks.filter((b) => !b.done && toMin(b.end) <= tick.mins && !SKIP_TYPES.includes(b.type) && b.id !== hero?.id);
   const avoided = [
     ...blocks.filter((b) => !b.done && (b.skips || 0) >= 3).map((b) => ({ src: 'block', id: b.id, title: b.title, skips: b.skips, block: b })),
@@ -685,13 +728,14 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   const ap = nextApproach(state);
   const slide = <ApproachSlide state={state} today={today} block={playIsOn ? current : everything.find((b) => b.routineId === PLAY && !b.done)} now={playIsOn} open={(w) => { playOpen = w; setTab('play'); }} />;
   function notNow(t) {
+    setTapped('skip');
     if (t.src === 'block') setTask(t, { skipped: true, skips: (t.block?.skips || 0) + 1 });
     else setTask(t, { snooze: today, skips: (t.task?.skips || 0) + 1 });
   }
   function doneNow(t) {
     if (t.src === 'block') setTask(t, { done: true });
     else { setTask(t, { done: true }); patchDay(today, { extraDone: (day.extraDone || 0) + 1 }); }
-    setToast(line('done'));
+    setTapped('done'); setToast(line('done'));
   }
   function saveSmaller(t) {
     if (!step.trim()) return;
@@ -704,19 +748,45 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         <button className="card tapcard night" onClick={() => sleepCall('sleep')}><div><b>🌙 Going to sleep, phone down</b><div className="hint">Everything goes quiet until you open Coach again.</div></div></button>
   );
 
-  return (
-    <>
-      <div className="row-between">
-        <SilentSwitch settings={state.settings} commit={commit} />
-        <button className={`chip-btn ${day.mvd ? 'gold' : ''}`} onClick={() => patchDay(today, { mvd: !day.mvd })}>{day.mvd ? '🔋 Low-energy day · on' : '🔋 Low-energy day'}</button>
+  const later = everything.filter((b) => toMin(b.start) > tick.mins && !b.done && b.id !== hero?.id).slice(0, 3);
+  const total = blocks.filter((b) => !SKIP_TYPES.includes(b.type)).length;
+  const her = nowCoach({ warm: warmth(state, today)[0].level, date: today, mins: tick.mins, tapped, playing, onBreak, lowDay: day.mvd, none: !hero, left: total - finished > 0 || !total, pushed: hero ? hero.block?.skips || hero.task?.skips || 0 : 0, missed: missed.length, started: day.started || 0, done: finished });
+  useEffect(() => { if (tapped) speakHer(her); }, [tapped]); // eslint-disable-line react-hooks/exhaustive-deps
+  const task = (
+    <div className="nslide">
+      <Scene her={her} onSay={hero ? () => speak(`${line('open', hero.title)} ${hero.detail ? `Start with: ${hero.detail}.` : ''}`, herVoice(her.who)) : undefined}>
+        <span className="nk">{hero ? (isCur ? 'Right now' : 'Do this next') : 'Nothing open'}{hero?.important && ' ★ Must do'}</span>
+        <h1 className={sizeOf(hero?.title)}>{hero ? hero.title : 'Add one thing you keep putting off'}</h1>
+      </Scene>
+      <div className="nact">
+        {hero ? <button className="ngo" onClick={() => startTask(hero)}>Start 10 minutes</button> : <button className="ngo" onClick={() => setTab('plan')}>Add a task</button>}
+        {hero && (smaller === hero.id ? (
+          <div className="nsmall"><Field value={step} onChange={setStep} placeholder="Tiniest first step?" onEnter={() => saveSmaller(hero)} /><button className="btn primary" onClick={() => saveSmaller(hero)}>Save and start</button></div>
+        ) : (
+          <>
+            {hero.detail && <p className="nfirst"><b>First step:</b> {hero.detail}</p>}
+            <div className="row"><button className="btn good-ghost sm" onClick={() => doneNow(hero)}>✓ Already done</button><button className="btn ghost sm" onClick={() => notNow(hero)}>Not now</button></div>
+            {!hero.detail && <button className="link" onClick={() => { setSmaller(hero.id); setStep(''); }}>Too big? Make it smaller</button>}
+          </>
+        ))}
       </div>
+    </div>
+  );
 
-      {playing && <button className="banner calm playbar" onClick={() => setFun(false)}><span>🎉 Play mode is on. Tasks are quiet.</span><b>Back to work</b></button>}
-      <h1 className="h1" style={{ marginTop: 14 }}>{greet}, {state.profile.name}</h1>
+  return (
+    <div className="nowp">
+      <div className="nbar" />
+      <div className="nchips">
+        <SilentSwitch settings={state.settings} commit={commit} />
+        <button className={`chip-btn ${day.mvd ? 'gold' : ''}`} aria-pressed={!!day.mvd} onClick={() => patchDay(today, { mvd: !day.mvd })}>{day.mvd ? 'Low-energy day on' : 'Low-energy day'}</button>
+      </div>
+      <Swiper first={playIsOn ? 'Play' : 'Task'}>{playIsOn && slide}{task}{!playIsOn && slide}</Swiper>
+      {morningCard}
+      {playing && <button className="banner calm playbar" onClick={() => setFun(false)}><span>Play mode is on. Tasks are quiet.</span><b>Back to work</b></button>}
       <div className="stats">
-        <div className="stat"><b style={{ color: 'var(--accent)' }}>{day.started || 0}</b><span>started today</span></div>
-        <div className="stat"><b style={{ color: 'var(--star)' }}>{minsText((day.focusMins || 0) + (day.focus ? focusMins(day.focus) : 0))}</b><span>focused</span></div>
-        <div className="stat"><b style={{ color: 'var(--good)' }}>{finished}</b><span>finished</span></div>
+        <div className="stat"><b>{day.started || 0}</b><span>started today</span></div>
+        <div className="stat"><b>{minsText((day.focusMins || 0) + (day.focus ? focusMins(day.focus) : 0))}</b><span>focused</span></div>
+        <div className="stat"><b>{finished}{total ? <small> of {Math.max(total, finished)}</small> : ''}</b><span>finished</span></div>
       </div>
 
       {day.urgeUntil && day.urgeUntil > Date.now() - 30 * 60000 && (
@@ -746,43 +816,6 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
       )}
 
       {tick.mins >= 22 * 60 + 30 && bed}
-      <Swiper first={playIsOn ? 'Play' : 'Task'}>
-      {playIsOn && slide}
-      {hero ? (
-        <div className="hero">
-          <div className="hero-top">
-            <span className="hero-k">{isCur ? 'RIGHT NOW' : 'DO THIS NEXT'}{hero.important && <span className="imp-tag">★ MUST DO</span>}</span>
-            <button className="speak" aria-label="Read it out" onClick={() => speak(`${line('open', hero.title)} ${hero.detail ? `Start with: ${hero.detail}.` : ''} ${line('push')}`)}>🔊</button>
-          </div>
-          <h2 className="hero-title">{hero.title}</h2>
-          {hero.detail && <p className="hero-detail"><span>First step:</span> {hero.detail}</p>}
-          {smaller === hero.id ? (
-            <div style={{ marginTop: 14 }}>
-              <Field value={step} onChange={setStep} placeholder="Tiniest first step?" onEnter={() => saveSmaller(hero)} />
-              <button className="btn primary" style={{ width: '100%', marginTop: 8 }} onClick={() => saveSmaller(hero)}>Save and start 10 min</button>
-            </div>
-          ) : (
-            <>
-              <button className="btn primary start" onClick={() => startTask(hero)}>▶&nbsp; Start · just 10 minutes</button>
-              <div className="row" style={{ marginTop: 8 }}>
-                <button className="btn good-ghost sm" onClick={() => doneNow(hero)}>✓ Already done</button>
-                <button className="btn ghost sm" onClick={() => notNow(hero)}>Not now</button>
-              </div>
-              {!hero.detail && <button className="link" onClick={() => { setSmaller(hero.id); setStep(''); }}>Feels too big? Make it smaller →</button>}
-            </>
-          )}
-          {hero.block && <p className="hero-finish">{range(hero.block)}{hero.block.goal ? ` · 🎯 ${hero.block.goal}` : ''}</p>}
-        </div>
-      ) : (
-        <div className="hero">
-          <span className="hero-k">NOTHING OPEN</span>
-          <h2 className="hero-title">Add one thing you've been putting off.</h2>
-          <button className="btn primary start" onClick={() => setTab('plan')}>Add a task →</button>
-        </div>
-      )}
-      {!playIsOn && slide}
-      </Swiper>
-
       {day.mvd ? (
         <div className="card">
           <p className="lbl">Low-energy day · just these 3</p>
@@ -793,21 +826,19 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         </div>
       ) : (
         <>
-          {next && (
-            <div className="section">
-              <p className="lbl">Up next</p>
-              <div className="mini" onClick={() => editBlock(today, next)}>
-                <span className="mini-when">{nice(next.start)}</span>
-                <div className="mini-body">
-                  <div className="mini-title">{next.important && <span className="star-ic">★ </span>}{next.title}</div>
-                  <div className="mini-sub">{next.routineId ? '↻ Routine' : next.detail || range(next)}</div>
+          {later.length > 0 && (
+            <div className="nlist"><h2 className="h2">Then</h2>
+              {later.map((b, i) => (
+                <div key={b.id} className={`nrow c${isPlayBlock(b) ? 'p' : i % 2}`}>
+                  <button onClick={() => (isPlayBlock(b) ? (playOpen = b.routineId === READING ? 'read' : 'approach', setTab('play')) : editBlock(today, b))}><span>{nice(b.start).replace(':00', '')}</span><b>{b.important && '★ '}{b.title}</b></button>
+                  {!isPlayBlock(b) && <Box on={false} onClick={() => { setTask({ src: 'block', id: b.id }, { done: true }); setTapped('done'); }} />}
                 </div>
-              </div>
+              ))}
             </div>
           )}
           {missed.length > 0 && (
             <div className="section">
-              <p className="lbl">Still open from earlier</p>
+              <h2 className="h2">Still waiting for you</h2>
               {missed.slice(0, 4).map((b) => (
                 <div key={b.id} className={`mini ${b.important ? 'imp' : ''}`}>
                   <Box on={false} onClick={() => setTask({ src: 'block', id: b.id }, { done: true })} />
@@ -828,7 +859,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         <button className="card tapcard" onClick={() => setTab('review')}><div><b>Day's done? 2-minute review</b><div className="hint">Say your wins, then set tomorrow.</div></div><span className="chev">›</span></button>
       )}
       {tick.mins < 22 * 60 + 30 && bed}
-    </>
+    </div>
   );
 }
 
@@ -855,14 +886,62 @@ function Swiper({ children, first = 'Task' }) {
     </div>
   );
 }
+// The coach's scene: her picture, her words in a bubble, and one title.
+const sizeOf = (t = '') => (t.length > 60 ? 'xs' : t.length > 34 ? 's' : t.length > 20 ? 'm' : 'l');
+const NAMES = { tara: 'Tara', maya: 'Maya', zoya: 'Zoya', rhea: 'Rhea' };
+function Woman({ her, full, onTap }) {
+  const El = onTap ? 'button' : 'span';
+  return <El className={`her w-${her.who} ${full ? 'full' : ''} ${onTap ? 'tap' : ''}`} onClick={onTap} aria-label={onTap ? `Tap ${NAMES[her.who]}` : undefined}><img key={her.who + her.mood + (her.n || '')} src={`/coach/${her.who}-${her.mood}.svg`} alt={`${NAMES[her.who]}, your coach`} draggable="false" /></El>;
+}
+// Tap her: she changes face and says something else, then goes back after a few seconds.
+let taps = 0;
+function useTap(her) {
+  const [now, setNow] = useState(null);
+  useEffect(() => { if (!now) return; const t = setTimeout(() => setNow(null), 6000); return () => clearTimeout(t); }, [now]);
+  useEffect(() => { setNow(null); }, [her?.who, her?.say]); // something real happened: that comes first
+  return [now || her, () => { if (her) { taps++; const x = tapHer(her.who, taps); setNow({ ...x, n: taps }); speakHer(x); } }];
+}
+// A small one for other pages: her face, and what she says.
+function Peek({ her: mine, children }) {
+  const [her, tap] = useTap(mine);
+  return <div className={`peek ${her.who}`}><Woman her={her} onTap={tap} /><div><b key={her.say} role="button" tabIndex={0} onClick={() => speakHer(her, true)}>{her.say}</b>{children}</div></div>;
+}
+// Slides in from the corner when you finish something, or when one of them starts to like you more.
+function Pop({ pop, onClose }) {
+  useEffect(() => { speakHer(pop); const t = setTimeout(onClose, pop.title ? 5200 : 2600); return () => clearTimeout(t); }, [pop]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <button className={`pop ${pop.who} ${pop.title ? 'big' : ''}`} onClick={onClose}><Woman her={pop} /><span>{pop.title && <em>{pop.title}</em>}<b>{pop.say}</b></span></button>;
+}
+function CoachesCard({ state, today }) {
+  return (
+    <section className="card coaches"><h2 className="h2">Your coaches</h2><p className="hint">How they see you, from your last 7 days.</p>
+      {warmth(state, today).map((c) => <CoachRow key={c.who} c={c} />)}
+    </section>
+  );
+}
+function CoachRow({ c }) {
+  const [her, tap] = useTap({ who: c.who, mood: c.mood, say: c.job });
+  return <div className={`crow ${c.who}`}><Woman her={her} onTap={tap} /><div><span className="row-between"><b>{c.name}</b><strong>{c.stage}</strong></span><p role="button" tabIndex={0} onClick={() => speakHer(her, true)}>{her.say}</p><i className="hearts" aria-label={`Level ${c.level} of 4`}>{[0, 1, 2, 3].map((i) => <u key={i}><s style={{ width: `${i < c.level ? 100 : i === c.level ? c.part * 100 : 0}%` }} /></u>)}</i><em>{c.next}</em></div></div>;
+}
+function Scene({ her: mine, children, onSay, kind = '', full }) {
+  const [her, tap] = useTap(mine);
+  return (
+    <div className={`scene ${her.who} ${kind}`}>
+      <Woman her={her} full={full} onTap={tap} />
+      <div className="scene-in"><button className="bub" key={her.say} onClick={() => speakHer(her, true)} aria-label={`${her.say} Tap to hear it.`}>{her.say}</button>{onSay && <button className="hear" onClick={onSay} aria-label="Read it out"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /></svg></button>}{children}</div>
+    </div>
+  );
+}
 function ApproachSlide({ state, today, block, now, open }) {
   const a = nextApproach(state), did = doneToday(state, today), read = now && block?.routineId === READING;
+  const her = read ? { who: 'zoya', mood: 'read', say: 'Come read with me. Five minutes.' } : hubCoach({ n: a.n, date: today, did });
   return (
-    <div className="hero brave">
-      <div className="hero-top"><span className="hero-k">{read ? 'READING TIME' : did ? 'APPROACH DONE ✓' : now ? 'PLAY TIME, NOW' : `APPROACH ${a.n + 1}${block ? ` · ${nice(block.start)}` : ''}`}</span>{!read && !a.private && <button className="speak" aria-label="Read it out" onClick={() => sayApproach(state, today)}>🔊</button>}</div>
-      <h2 className="hero-title">{read ? 'Five minutes, so you know what to say tomorrow.' : did ? 'You did it today. More is a bonus.' : a.private ? 'Your next approach is waiting in Play.' : a.name}</h2>
-      {!read && !did && !a.private && <p className="hero-detail"><span>Say:</span> {a.say[0]}</p>}
-      <button className="btn gold start" onClick={() => open(read ? 'read' : 'approach')}>{read ? 'Read now' : did ? 'One more? Open Play' : "I'm in →"}</button>
+    <div className="nslide">
+      <Scene her={her} kind="night" onSay={read || a.private ? undefined : () => sayApproach(state, today)}>
+        <span className="nk">{read ? 'Reading time' : did ? 'Approach done ✓' : now ? 'Play time, now' : `Approach ${a.n + 1}${block ? `, ${nice(block.start)}` : ''}`}</span>
+        <h1 className={sizeOf(a.name)}>{read ? 'Know what to say tomorrow' : did ? 'You did it today' : a.private ? 'Your next one is waiting' : a.name}</h1>
+      </Scene>
+      <div className="nact"><button className="ngo play" onClick={() => open(read ? 'read' : 'approach')}>{read ? 'Read now' : did ? 'One more?' : "I'm in"}</button>
+        {!read && !did && !a.private && <p className="nfirst"><b>Say:</b> {a.say[0]}</p>}</div>
     </div>
   );
 }
@@ -873,7 +952,7 @@ function SleepScreen({ at, sleepCall }) {
   return (
     <div className="focus night-bg">
       <div className="focus-mid">
-        <div style={{ fontSize: 56 }}>🌙</div>
+        <div className="pwon moon"><Woman her={{ who: 'zoya', mood: 'read' }} full /></div>
         <h1 className="focus-title">Phone down. Good night.</h1>
         <p className="sub">Asleep since {timeOf(at)}. 8 hours is <b>{timeOf(at + 8 * 3600000)}</b>.</p>
         <p className="hint">Voice, notifications and all tasks are off until you open Coach again. Then everything goes back to how it was.</p>
@@ -887,6 +966,7 @@ function MorningCard({ m, onClose }) {
   const mins = m.entry?.mins;
   return (
     <div className="hero sun" style={{ margin: '0 0 16px' }}>
+      <Peek her={{ who: 'zoya', mood: mins && mins < 360 ? 'sad' : 'happy', say: mins && mins < 360 ? 'Too little sleep. Go easy today.' : 'Good, you are up!' }} />
       <div className="hero-top"><span className="hero-k">GOOD MORNING</span><button className="x" aria-label="Close" onClick={onClose}>✕</button></div>
       <h2 className="hero-title">{m.goal || 'A fresh day. One thing first.'}</h2>
       <p className="hero-detail">{m.goal && <span>That's today's goal. </span>}{mins ? <>You slept <b>{hoursText(mins)}</b>.</> : null}</p>
@@ -907,7 +987,7 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
   const pct = past ? 1 : Math.min(1, (now - focus.startedAt) / Math.max(1, focus.endsAt - focus.startedAt));
   const C = 2 * Math.PI * 86;
   useEffect(() => {
-    if (past && !spokeTen.current) { spokeTen.current = true; say(`Ten minutes done. ${line('push')}`); }
+    if (past && !spokeTen.current) { spokeTen.current = true; speakHer(focusCoach(10, true)); }
   }, [past]); // eslint-disable-line react-hooks/exhaustive-deps
   // One hour is the limit: the timer stops and logs itself.
   const over = now - focus.startedAt >= MAX_TASK * 60000;
@@ -942,11 +1022,12 @@ function FocusScreen({ state, today, dayOf, focus, endFocus, setTask, setRescue,
         <button className="link" style={{ marginTop: 0, color: 'var(--t3)' }} onClick={() => endFocus()}>■ Stop</button>
       </div>
       <div className="focus-mid">
+        <Peek her={focusCoach(worked, past)} />
         <svg width="200" height="200" viewBox="0 0 200 200" aria-hidden="true">
-          <circle cx="100" cy="100" r="86" fill="none" stroke="#232838" strokeWidth="10" />
-          <circle cx="100" cy="100" r="86" fill="none" stroke={past ? '#3ECF8E' : '#8B9CFF'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
-          <text x="100" y="92" textAnchor="middle" fill="#B4BAC6" fontFamily="Inter, sans-serif" fontWeight="600" fontSize="15">{past ? 'Working' : 'First 10 min'}</text>
-          <text x="100" y="128" textAnchor="middle" fill="#F3F4F6" fontFamily="Space Grotesk, sans-serif" fontWeight="700" fontSize="34">{past ? minsText(worked) : `till ${timeOf(focus.endsAt).replace(' AM', '').replace(' PM', '')}`}</text>
+          <circle cx="100" cy="100" r="86" fill="none" stroke="#2F2358" strokeWidth="10" />
+          <circle cx="100" cy="100" r="86" fill="none" stroke={past ? '#3ECF8E' : '#B79BFF'} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct)} transform="rotate(-90 100 100)" />
+          <text x="100" y="92" textAnchor="middle" fill="#CBBFE6" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="600" fontSize="15">{past ? 'Working' : 'First 10 min'}</text>
+          <text x="100" y="128" textAnchor="middle" fill="#F7F2FF" fontFamily="Bricolage Grotesque, sans-serif" fontWeight="700" fontSize="34">{past ? minsText(worked) : `till ${timeOf(focus.endsAt).replace(' AM', '').replace(' PM', '')}`}</text>
         </svg>
         <h1 className="focus-title">{focus.title}</h1>
         {focus.detail && <p className="hero-detail" style={{ textAlign: 'center' }}><span>Start with:</span> {focus.detail}</p>}
@@ -1011,7 +1092,8 @@ function RescueScreen({ state, today, dayOf, tick, api, load, startTask, patchDa
     <div className="wrap">
       <button className="link" style={{ marginTop: 0 }} onClick={onClose}>‹ Back</button>
       <h1 className="h1" style={{ marginTop: 12 }}>Good catch.</h1>
-      <p className="sub">Noticing it is the hard part. What's pulling you?</p>
+      <Peek her={rescueCoach(kind)} />
+      <p className="sub">What's pulling you?</p>
       <div className="kinds">
         {KINDS.map(([k, e, l]) => <button key={k} className={`kind ${kind === k ? 'on' : ''}`} onClick={() => choose(k)}><span>{e}</span>{l}</button>)}
       </div>
@@ -1088,6 +1170,7 @@ function PlanTab({ state, today, tomorrow, dayOf, tick, editBlock, openNew, comm
       <div className="row-between"><h1 className="h1">Plan</h1>
         <div className="pday">{[[false, 'Today'], [true, 'Tomorrow']].map(([t, l]) => <button key={l} className={tom === t ? 'on' : ''} aria-pressed={tom === t} onClick={() => pick(t)}>{l}</button>)}</div>
       </div>
+      <Peek her={planCoach({ tom, goal: !!day.goal, total: all.length, done: done.length, missed: missed.length, date })} />
       {tom ? <MainGoal day={day} commit={commit} /> : all.length > 0 && <div className="pprog"><i><u style={{ width: `${(done.length / all.length) * 100}%` }} /></i><span>{done.length} of {all.length} done</span></div>}
       {now && (
         <div className="pnow"><Box on={false} onClick={() => tickBlock(date, now)} />
@@ -1233,12 +1316,18 @@ const ICONS = {
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, mail: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7l8 6 8-6" /></>,
 };
 const Ico = ({ n, s = 26 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
-function Screen({ title, side, onBack, children, fill }) {
-  const box = useRef(null);
+function Screen({ title, side, onBack, children, fill, her: mine, sub }) {
+  const box = useRef(null), [her, tap] = useTap(mine);
   useEffect(() => { box.current?.scrollTo(0, 0); }, [title]); // a new screen always starts at the top
   return (
     <div className="pscreen" ref={box}><div className={`pscreen-in ${fill ? 'fill' : ''}`}>
-      <div className="phead"><button onClick={onBack} aria-label="Back"><Ico n="back" s={24} /></button><h1>{title}</h1>{side}</div>
+      {her ? (
+        <div className={`scene ascene ${her.who}`}>
+          <Woman her={her} onTap={tap} />
+          <div className="phead"><button onClick={onBack} aria-label="Back"><Ico n="back" s={24} /></button>{side}</div>
+          <div className="scene-in">{sub && <span className="nk">{sub}</span>}<h1 className={sizeOf(title)}>{title}</h1><button className="bub" onClick={() => speakHer(her, true)} aria-label={`${her.say} Tap to hear it.`}>{her.say}</button></div>
+        </div>
+      ) : <div className="phead"><button onClick={onBack} aria-label="Back"><Ico n="back" s={24} /></button><h1>{title}</h1>{side}</div>}
       {children}
     </div></div>
   );
@@ -1254,6 +1343,9 @@ function PlayTab(props) {
   const best = bestThing(state.chatLog);
   const slot = (props.dayOf(today).blocks || []).find((b) => b.routineId === PLAY);
   const did = doneToday(state, today);
+  const missed = !did && slot && !slot.done && toMin(slot.end) <= props.tick.mins;
+  const [her, tapNow] = useTap(hubCoach({ n: Math.min(ap, APPROACHES.length - 1), date: today, did, missed }));
+  useEffect(() => { if (!scr) greetOnce('play', today, her); }, [scr]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
@@ -1270,15 +1362,18 @@ function PlayTab(props) {
   const Tile = ({ id, icon, name, sub }) => <button className={`ptile t-${id}`} onClick={() => setScr(id)}><Ico n={icon} /><span><b>{name}</b><em>{sub}</em></span></button>;
   return (
     <div className="phub">
-      <div className="row-between"><h1 className="h1">Play</h1><button className={`pmode ${playing ? 'on' : ''}`} onClick={() => setFun(!playing)}>Play mode {playing ? 'on' : 'off'}</button></div>
-      {!playing && <p className="sub" style={{ margin: '-6px 0 0' }}>{prog.earned ? 'You earned your fun today.' : prog.must ? `${prog.must} must-do${prog.must > 1 ? 's' : ''} left, then the evening is yours.` : `${Math.min(3, prog.done)} of 3 tasks done, then the evening is yours.`}</p>}
-      <button className="pap" onClick={() => setScr('approach')}>
-        <span className="pf"><span>{ap < APPROACHES.length ? `Approach ${ap + 1} of ${APPROACHES.length}` : 'All 30 done'}</span><span>{STAGES[(APPROACHES[ap] || APPROACHES[29]).stage][0]}</span></span>
-        <b>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</b>
-        <span className="pwhen">{did ? '✓ You did one today. More is a bonus.' : slot && !slot.done ? `Play time today, ${nice(slot.start)}` : 'One a day'}</span>
-        <i className="pbarline"><u style={{ width: `${(ap / APPROACHES.length) * 100}%` }} /></i>
-        <span className="pgoin">{ap < APPROACHES.length ? 'Start this one' : 'Open'} <Ico n="next" s={20} /></span>
-      </button>
+      <div className="city">
+        <img className="cityimg" src="/coach/city.svg" alt="" draggable="false" />
+        <Woman her={her} full onTap={tapNow} />
+        <div className="city-top"><b>{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][wday(today)]} {props.tick.mins >= 17 * 60 ? 'night' : 'today'}</b><button className={`pmode ${playing ? 'on' : ''}`} aria-pressed={playing} onClick={() => setFun(!playing)}>Play mode {playing ? 'on' : 'off'}</button></div>
+        <button className="bub" onClick={() => speakHer(her, true)} aria-label={`${her.say} Tap to hear it.`}>{her.say}</button>
+        <div className="city-in">
+          <span>{ap >= APPROACHES.length ? 'All 30 done' : did ? 'Done today ✓' : `Approach ${ap + 1} of ${APPROACHES.length}`}</span>
+          <h1 className={sizeOf(APPROACHES[ap]?.name)}>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</h1>
+        </div>
+      </div>
+      <button className="pgoin" onClick={() => setScr('approach')}>{ap >= APPROACHES.length ? 'Open' : did ? 'One more: pick your lines' : 'Pick your lines'}</button>
+      <p className="pwhen">{did ? 'You did one today. More is a bonus.' : slot && !slot.done ? `Play time ${nice(slot.start)}${missed ? ' has passed. It still counts.' : ''}` : 'One a day'}</p>
       <div className="ptwo">
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
         <button className="phelp" onClick={() => setScr('blank')}><Ico n="chat" /><b>My mind went blank</b></button>
@@ -1337,7 +1432,7 @@ function ApproachScreen(props) {
       chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: '', note: '' }],
       courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
     });
-    setMode('won');
+    setMode('won'); speakHer({ who: 'rhea', say: 'You did it! I saw that. That took guts.' });
   };
   if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={done} />;
   if (mode === 'read') return <ReadScreen {...props} n={n} onBack={() => setMode('')} onGo={() => setMode('')} />;
@@ -1345,14 +1440,16 @@ function ApproachScreen(props) {
   if (mode === 'won') {
     const nx = APPROACHES[n + 1];
     return (
-      <Screen title={`Approach ${n + 1} done`} onBack={onBack}>
-        <div className="pcoach"><span>{!nx || nx.stage !== a.stage ? `Level complete: ${STAGES[a.stage][0]}` : 'New skill'}</span><b>Now you can {a.skill}.</b></div>
+      <Screen title="You did it!" onBack={onBack}>
+        <div className="pwon"><i className="confetti" aria-hidden="true">{Array.from({ length: 18 }, (_, i) => <u key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 6) * 0.12}s` }} />)}</i><Woman her={{ who: 'rhea', mood: 'laugh' }} full /></div>
+        <div className="pcoach center"><span>{!nx || nx.stage !== a.stage ? `Level complete: ${STAGES[a.stage][0]}` : `Approach ${n + 1} done`}</span><b>Now you can {a.skill}.</b></div>
         {nx && <div className="ppractice"><b>Next: approach {n + 2}</b>{nx.name}. {nx.goal}</div>}
         <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>See the next one</button>}<button className="pbtn" onClick={onBack}>Enough for today</button></div>
         {how ? <CouldHaveSaid {...props} n={n} /> : <button className="plink" onClick={() => setHow(true)}>What could I have said?</button>}
       </Screen>
     );
   }
+  const tip = TIPS.find((x) => x[0] === PREP[n][1]);
   const tabs = lineTabs(n, state.favs || [], state.approach?.carry);
   const cur = tabs.find((t) => t[0] === tab) || tabs[0];
   const toggle = (l) => { if (picks.includes(l)) setPicks(picks.filter((x) => x !== l)); else if (picks.length < 3) setPicks([...picks, l]); else setToast('3 lines are enough. Take one out first.'); };
@@ -1366,13 +1463,14 @@ function ApproachScreen(props) {
     setBusy(false);
   }
   return (
-    <Screen title={`Approach ${n + 1} of ${APPROACHES.length}`} side={<button className="plink" onClick={() => setN(-1)}>All 30</button>} onBack={onBack}>
-      <div><h2 className="ptitle">{a.name}</h2><p className="psum" style={{ marginTop: 8 }}>{a.goal}</p></div>
+    <Screen title={a.name} sub={`Approach ${n + 1} of ${APPROACHES.length}`} her={pageCoach(n, today)} side={<button className="plink" onClick={() => setN(-1)}>All 30</button>} onBack={onBack}>
+      <p className="psum pgoalline">{a.goal}</p>
       <div className="pcard"><button className="prow first" aria-expanded={how} onClick={() => setHow(!how)}><span>How to do it</span><span className={`pturn ${how ? 'on' : ''}`}><Ico n="next" s={18} /></span></button>
         {how && <div className="papinfo pdate">
           <div><b className="c-gold">You win when</b><p>{a.win}</p></div>
           <div><b className="c-blue">{n < 3 ? 'When they answer' : 'When she answers'}</b><p>{a.then}</p></div>
           <div><b className="c-gold">Focus on</b><p>{a.focus}</p></div>
+          <div><b className="c-blue">{tip[2]}</b><ul>{tip[3].slice(0, 3).map((x) => <li key={x}>{x}</li>)}</ul></div>
           <div><b className="c-green">Good sign</b><p>{a.go}</p></div>
           <div><b className="c-red">Ease off</b><p>{a.ease}</p></div>
           <div><b className="c-pink">If you go blank</b><p>{a.stuck}</p></div>
@@ -1382,7 +1480,7 @@ function ApproachScreen(props) {
           {n > at && <button className="plink" onClick={() => { commit({ approach: { ...state.approach, at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
         </div>}
       </div>
-      <div className="ptabs"><div className="ppills">{tabs.map(([id, name]) => <button key={id} className={cur[0] === id ? 'on' : ''} aria-pressed={cur[0] === id} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }}>{name}</button>)}</div></div>
+      <div className="ptabs"><div className="ppills">{tabs.map(([id, name]) => <button key={id} className={`k-${id} ${cur[0] === id ? 'on' : ''}`} aria-pressed={cur[0] === id} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }}>{name}</button>)}</div></div>
       <div className="plall">{cur[2].map(([g, list]) => (
         <div key={g}><h3>{g}</h3>{list.map((raw) => { const l = cleanLine(raw), k = picks.indexOf(l); return <button key={l} className={k >= 0 ? 'on' : ''} aria-pressed={k >= 0} onClick={() => toggle(l)}><span>{l}{isJoke(raw) && <em>Joke</em>}</span><i>{k >= 0 ? k + 1 : '+'}</i></button>; })}</div>))}
       </div>
@@ -1430,6 +1528,7 @@ function ReadScreen({ state, today, dayOf, commit, setToast, onBack, onGo, n = n
   };
   return (
     <Screen title={`Read for approach ${n + 1}`} onBack={onBack}>
+      <Peek her={{ who: 'zoya', mood: 'read', say: 'Five minutes together. Then sleep.' }} />
       <div className="ppractice"><b>Next: approach {n + 1}</b>{a.name}<em>{a.goal}</em></div>
       <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>1. The chapter</p><h2 className="h2">{c.name}</h2><ChapterText i={ci} /></div>
       <div className="pcard pad"><p className="pstage" style={{ margin: 0 }}>2. The tips</p><h2 className="h2">{t[2]}</h2><div className="ptip" style={{ padding: 0 }}><ul>{t[3].map((x) => <li key={x}>{x}</li>)}</ul></div></div>
@@ -1448,6 +1547,7 @@ function WeekScreen({ state, today, onBack }) {
   const Row = ({ name, children }) => <div className="prow still"><span>{name}</span><b>{children}</b></div>;
   return (
     <Screen title={ago ? 'Last week' : 'This week'} side={<button className="plink" onClick={() => setAgo(ago ? 0 : 1)}>{ago ? 'This week' : 'Last week'}</button>} onBack={onBack}>
+      {!ago && <Peek her={weekCoach(w.chats, w.before)} />}
       <div className="pcount"><div><b>{w.chats}</b><span>of {w.target} chats</span></div><i><u style={{ width: `${Math.min(100, (w.chats / w.target) * 100)}%` }} /></i>
         <p className="psub">{!w.before ? 'Your chats show up here as you log them.' : ago ? `The week before: ${w.before}.` : diff > 0 ? `Already ${diff} more than all of last week.` : diff === 0 ? 'Same as all of last week.' : `Last week you had ${w.before}.`}</p></div>
       <div className="ppractice"><b>{ago ? 'What to try' : 'Try this next'}</b>{w.tip}</div>
@@ -1478,7 +1578,7 @@ function BlankScreen({ onBack }) {
   const [n, setN] = useState(0);
   const b = BLANK.find((x) => x[0] === id);
   if (!b) return (
-    <Screen title="What's happening?" onBack={onBack}>
+    <Screen title="What's happening?" her={{ who: 'zoya', mood: 'happy', say: 'Breathe. I am here. Tap what fits.' }} onBack={onBack}>
       <div className="popts">{BLANK.map(([i, name]) => <button key={i} className="popt tall" onClick={() => { setId(i); setN(0); }}>{name}</button>)}</div>
       <div className="ppractice"><b>No phone? Remember this</b>Look, guess, ask. Say what you see, guess something from it, then ask her.</div>
     </Screen>
@@ -1584,6 +1684,7 @@ async function coachClip(text, voice) {
   const old = await box?.match(key).catch(() => null);
   if (old) { const u = URL.createObjectURL(await old.blob()); clips.set(k, u); return u; }
   const res = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-coach-key': localStorage.getItem('coachKey') || '' }, body: JSON.stringify({ text, voice }) });
+  if (res.status === 503 || res.status === 401) cloudOff = true;
   if (!res.ok) throw new Error(`tts ${res.status}`);
   const blob = await res.blob();
   box?.put(key, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {});
@@ -1676,7 +1777,7 @@ function GoOut(props) {
 
   if (phase === 'pick') {
     return (
-      <Screen title={ap ? 'Earphones in' : 'Where are you?'} onBack={onBack} fill>
+      <Screen title={ap ? 'Earphones in' : 'Where are you?'} her={{ who: 'rhea', mood: 'smirk', say: 'I am in your ear. Let us go.' }} onBack={onBack} fill>
         <p className="psum" style={{ margin: 0 }}>Put your earphones in. I'll take you from a deep breath to a hello, one step at a time.</p>
         <div className="pstack">{ap ? <button className="pbtn gold tall" onClick={() => start(0)}>Start: {ap.name}</button> : PLACES.map(([id, l]) => <button key={id} className="pbtn tall" onClick={() => { setPlace(id); start(0, id); }}>{l}</button>)}</div>
         <div style={{ flex: 1 }} />
@@ -1725,7 +1826,7 @@ function LearnScreen({ state, commit, setToast, onBack }) {
       <div key={at}><h2 className="ptitle">{c.name}</h2><p className="psub" style={{ marginTop: 6 }}>{c.src} · {mins} min</p></div>
       <ChapterText i={at} />
       {c.lines.length > 0 && <div className="plines"><span>Lines from this chapter</span>{c.lines.map((x) => <button key={x} onClick={() => speakPrivate(x)}>{x}</button>)}</div>}
-      <div className="ppractice"><b>Try it</b>{c.text}</div>
+      <Peek her={{ who: 'zoya', mood: 'happy', say: 'Your turn. Try this:' }}><p>{c.text}</p></Peek>
       {(at === 1 || at === 15) && <StoriesCard state={state} commit={commit} setToast={setToast} />}
       <div className="popts"><button className="pbtn" disabled={!at} onClick={() => go(at - 1)}>Back one</button><button className="pbtn gold" disabled={at >= STEPS.length - 1} onClick={() => go(at + 1)}>Next chapter</button></div>
     </Screen>
@@ -1757,6 +1858,7 @@ function TipsScreen({ onBack }) {
   const body = (id, list) => (id === 'ask' ? <div className="pocket">{POCKET.map(([a, b]) => <div key={a}><b>{a}</b><span>{b}</span></div>)}</div> : <ul>{list.map((x) => <li key={x}>{x}</li>)}</ul>);
   return (
     <Screen title="Tips" onBack={onBack}>
+      <Peek her={{ who: 'maya', mood: 'talk', say: 'Watch her body, not only her words.' }} />
       <div className="pcard pad"><h2 className="h2">Is she into it?</h2>
         <div className="signs"><div><b className="g">Go on</b><ul>{SIGNS.go.map((x) => <li key={x}>{x}</li>)}</ul></div><div><b className="b">Ease off</b><ul>{SIGNS.stop.map((x) => <li key={x}>{x}</li>)}</ul></div></div>
         <p className="hint" style={{ margin: 0 }}>Only hints. Before a kiss or more, ask. A clear yes is the sexy part.</p></div>
@@ -1774,7 +1876,7 @@ function FunScreen(props) {
   const [dates, setDates] = useState(false);
   if (dates) return <DatesScreen setToast={setToast} onBack={() => setDates(false)} />;
   return (
-    <Screen title="Fun tonight" onBack={onBack}>
+    <Screen title="Fun tonight" her={{ who: 'maya', mood: 'laugh', say: 'Roll the dice. I dare you.' }} onBack={onBack}>
       <button className="pcard pad psealed" onClick={() => setDates(true)}><Ico n="heart" s={30} /><span><b className="h2">Date plans</b><em>Six ready dates in Bangalore, with the text to send.</em></span></button>
       <DiceCard day={day} patch={(p) => patchDay(today, p)} setToast={setToast} />
       <SealedCard {...props} day={day} />
@@ -1871,7 +1973,7 @@ function SleepCard({ state, tick, today, sleepCall }) {
     </div>
   );
 }
-const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#8B9CFF', 'Good'], [5, '#3ECF8E', 'Great']];
+const MOODS = [[1, '#FF6B6B', 'Rough'], [2, '#FFA94D', 'Meh'], [3, '#8A92A0', 'Okay'], [4, '#B79BFF', 'Good'], [5, '#3ECF8E', 'Great']];
 function ReviewView({ today, dayOf, api, load, setErr, say, goTomorrow, onBack }) {
   const [wins, setWins] = useState('');
   const [score, setScore] = useState(0);
@@ -1891,6 +1993,7 @@ function ReviewView({ today, dayOf, api, load, setErr, say, goTomorrow, onBack }
     <>
       <button className="link" style={{ marginTop: 0 }} onClick={onBack}>← Now</button>
       <h1 className="h1" style={{ marginTop: 10 }}>End-of-day review</h1>
+      <Peek her={reviewCoach(score)} />
       <p className="sub">Two minutes before bed. Unfinished must-dos move to your task list.</p>
       <div className="stats">
         <div className="stat"><b style={{ color: 'var(--accent)' }}>{minsText(day.focusMins || 0)}</b><span>focused</span></div>
@@ -1974,6 +2077,20 @@ function VoiceSettings({ commit }) {
         {!useMs && <div style={{ flex: 1 }}><label>Pitch {prefs.pitch.toFixed(2)}</label><input type="range" min="0.8" max="1.4" step="0.05" value={prefs.pitch} onChange={(e) => update({ pitch: +e.target.value })} style={{ padding: 0 }} /></div>}
       </div>
       <button className="btn ghost" style={{ width: '100%', marginTop: 12 }} onClick={() => speak("Let's go! Ten minutes on the task, and the rest takes care of itself.")}>🔊 Test voice</button>
+    </div>
+  );
+}
+
+// One voice for each woman.
+function HerVoices() {
+  const [v, setV] = useState(() => Object.fromEntries(COACHES.map((c) => [c.who, herVoice(c.who)])));
+  const [list, setList] = useState([]);
+  useEffect(() => { fetch('/api/tts', { headers: { 'x-coach-key': localStorage.getItem('coachKey') || '' } }).then((r) => r.json()).then((d) => setList((d.voices || []).filter((x) => /female/.test(x[1])))).catch(() => {}); }, []);
+  const hello = { tara: 'You planned it. Now open it.', maya: 'Stop thinking. She does not bite.', zoya: 'I believe in you. Just say hi.', rhea: 'Ten done! Do not stop now!' };
+  const pick = (who, id) => { const n = { ...v, [who]: id }; setV(n); try { localStorage.setItem('herVoices', JSON.stringify(n)); } catch {} speakHer({ who, say: hello[who] }, true); };
+  return (
+    <div className="card"><h2 className="h2">Their voices</h2><p className="hint" style={{ marginTop: 4 }}>Pick one and she says a line. Only her ready-made words go to Cloudflare, nothing about you.</p>
+      {COACHES.map((c) => <div key={c.who} className="hvoice"><label htmlFor={`v-${c.who}`}>{c.name}</label><select id={`v-${c.who}`} value={v[c.who]} onChange={(e) => pick(c.who, e.target.value)}>{list.length ? list.map(([id, name]) => <option key={id} value={id}>{name.replace(' · female', '')}</option>) : <option value={v[c.who]}>{v[c.who].split(':')[1]}</option>}</select><button className="btn ghost" onClick={() => speakHer({ who: c.who, say: hello[c.who] }, true)}>Hear</button></div>)}
     </div>
   );
 }
@@ -2067,6 +2184,7 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
         </div>
 
         <VoiceSettings commit={commit} />
+        <HerVoices />
 
         <div className="card">
           <div className="toggle">
@@ -2189,6 +2307,8 @@ function YouTab({ state, today, tick, sleepCall, load, setToast, commit, editRou
   return (
     <>
       <div className="row-between"><h1 className="h1">You</h1><button className="btn ghost xs" onClick={() => setSettings(true)}>⚙ Settings</button></div>
+
+      <CoachesCard state={state} today={today} />
 
       <GoalsCard {...{ state, today, commit, api, load, setToast }} />
 

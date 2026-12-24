@@ -40,7 +40,7 @@ export async function GET(req) {
 
   // Work done: time for fun. Said once a day.
   const prog = funProgress(day);
-  if (prog.earned && !day.fun?.told && !day.focus && n.mins >= 12 * 60) once('fun', { title: 'You earned it 🎉 Time for fun', body: funLine(style, prog), url: '/?tab=play' });
+  if (prog.earned && !day.fun?.told && !day.focus && n.mins >= 12 * 60) once('fun', { title: 'Maya: you earned your fun', body: funLine(style, prog), url: '/?tab=play' });
   const playing = !!day.fun?.on; // Play mode: task banners are off
 
   // 2. A planned task is starting now (cron runs every 5 min, so look back 6).
@@ -51,7 +51,7 @@ export async function GET(req) {
     }
     const e = toMin(b.end);
     if (b.important && !b.done && e <= n.mins && n.mins - e < 6) {
-      once(`missed:${b.id}`, { title: `★ Missed must-do: ${b.title}`, body: 'Still do it today. Even 10 minutes counts.' });
+      once(`missed:${b.id}`, { title: 'Tara: you missed a must-do', body: `${b.title}. Still do it today. Even 10 minutes counts.` });
     }
   }
 
@@ -61,24 +61,24 @@ export async function GET(req) {
     if (b.routineId === PLAY) {
       if (doneToday(state, n.date) || trip >= 0) continue; // done, or already out
       if (at(toMin(b.start))) once('play', { ...playPush(state), url: '/?tab=play&open=approach' });
-      if (at(toMin(b.end))) once('play2', { title: 'Not yet? Ten minutes is enough', body: 'Shoes on, one hello, back home. Tap for your line.', url: '/?tab=play&open=approach' });
-    } else if (at(toMin(b.start))) once('read', { title: 'Read for tomorrow, 5 minutes', body: 'So you know what to say on your next approach.', url: '/?tab=play&open=read' });
+      if (at(toMin(b.end))) once('play2', { title: 'Zoya: you left me waiting', body: 'It still counts. Shoes on, one hello, back home. Tap for your line.', url: '/?tab=play&open=approach' });
+    } else if (at(toMin(b.start))) once('read', { title: 'Zoya: read with me, 5 min', body: 'So you know what to say on your next approach.', url: '/?tab=play&open=read' });
   }
 
   // 3. Urge check and end of a planned break.
   if (day.urgeUntil && day.urgeUntil <= Date.now() && Date.now() - day.urgeUntil < 30 * 60000) {
-    once(`urge:${day.urgeUntil}`, { title: 'Urge check', body: '10 minutes are up. Still want it? Usually it has passed. Do something with your hands, or go outside.' });
+    once(`urge:${day.urgeUntil}`, { title: 'Zoya: how is it now?', body: '10 minutes are up. Still want it? Usually it has passed. Do something with your hands, or go outside.' });
   }
   if (day.breakUntil && day.breakUntil <= Date.now() && Date.now() - day.breakUntil < 30 * 60000) {
     const t = pickTask(state, n.date, n.mins);
-    once(`break:${day.breakUntil}`, { title: "Break's over", body: t ? `Back to: ${t.title}. Ten minutes.` : 'Back to it. Open Coach and tap Start.' });
+    once(`break:${day.breakUntil}`, { title: "Rhea: break's over!", body: t ? `Back to: ${t.title}. Ten minutes.` : 'Back to it. Open Coach and tap Start.' });
   }
 
   // 4. Nothing started: 11 AM, or 90 minutes after you woke up if that's later.
   const nudge = Math.max(11 * 60, day.wokeAt ? toMin(day.wokeAt) + 90 : 0);
   if (!playing && !(day.started > 0) && !day.blocks.some((b) => b.done) && !f && n.mins >= nudge && n.mins < nudge + 30) {
     const t = pickTask(state, n.date, n.mins);
-    once('nostart', { title: 'Nothing started yet today', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
+    once('nostart', { title: 'Tara: nothing started yet?', body: t ? `10 minutes on ${t.title}. Open Coach, tap Start.` : 'Open Coach and add one thing. Then start it.' });
   }
 
   // 6. Mystery Saturday.
