@@ -951,7 +951,7 @@ function ApproachSlide({ state, today, block, now, open }) {
         <span className="nk">{read ? 'Reading time' : did ? 'Approach done ✓' : now ? 'Play time, now' : `Approach ${a.n + 1}${block ? `, ${nice(block.start)}` : ''}`}</span>
         <h1 className={sizeOf(a.name)}>{read ? 'Know what to say tomorrow' : did ? 'You did it today' : a.private ? 'Your next one is waiting' : a.name}</h1>
       </Scene>
-      <div className="nact"><button className="ngo play" onClick={() => open(read ? 'read' : 'approach')}>{read ? 'Read now' : did ? 'One more?' : "I'm in"}</button>
+      <div className="nact"><button className="ngo play" onClick={() => open(read ? 'read' : 'approach')}>{read ? 'Read now' : did ? `Open approach ${a.n + 1}` : "I'm in"}</button>
         {!read && !did && !a.private && <p className="nfirst"><b>Say:</b> {a.say[0]}</p>}</div>
     </div>
   );
@@ -1383,7 +1383,7 @@ function PlayTab(props) {
           <h1 className={sizeOf(APPROACHES[ap]?.name)}>{ap < APPROACHES.length ? APPROACHES[ap].name : 'Pick any one, make it yours'}</h1>
         </div>
       </div>
-      <button className="pgoin" onClick={() => setScr('approach')}>{ap >= APPROACHES.length ? 'Open' : did ? 'One more: pick your lines' : 'Pick your lines'}</button>
+      <button className="pgoin" onClick={() => setScr('approach')}>{ap >= APPROACHES.length ? 'Open' : `${did ? 'Open' : 'Start'} approach ${ap + 1}`}</button>
       <p className="pwhen">{did ? 'You did one today. More is a bonus.' : slot && !slot.done ? `Play time ${nice(slot.start)}${missed ? ' has passed. It still counts.' : ''}` : 'One a day'}</p>
       <div className="ptwo">
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
@@ -1408,12 +1408,14 @@ function ApproachScreen(props) {
   const log = state.approach?.log || [];
   const [n, setN] = useState(at < APPROACHES.length ? at : -1); // -1 = the list
   const [mode, setMode] = useState(''); // '' | ear | read | dates | won
-  const [tab, setTab] = useState('this');
+  const [tab, setTab] = useState('more');
   const [picks, setPicks] = useState([]); // up to 3 lines for the lock screen
-  const [how, setHow] = useState(false);
+  const [how, setHow] = useState(true); // open by itself
+  const [said, setSaid] = useState(false);
+  const [more, setMore] = useState(false); // lines for other moments
   const [busy, setBusy] = useState(false);
   const a = APPROACHES[n];
-  const open = (i) => { setN(i); setMode(''); setTab('this'); setPicks([]); setHow(false); };
+  const open = (i) => { setN(i); setMode(''); setTab('more'); setPicks([]); setHow(true); setSaid(false); setMore(false); };
   if (!a) {
     const went = log.filter((e) => e.did).length;
     return (
@@ -1443,9 +1445,9 @@ function ApproachScreen(props) {
       chatLog: [...(state.chatLog || []), { date: today, hm: tick.hm, long: '', worked: '', note: '' }],
       courageLog: [...(state.courageLog || []), { date: today, text: a.name, did: true }],
     });
-    setMode('won'); speakHer({ who: 'rhea', say: 'You did it! I saw that. That took guts.' });
+    setMode('won'); setTimeout(() => speakHer({ who: 'rhea', say: 'You did it! I saw that. That took guts.' }), 250);
   };
-  if (mode === 'ear') return <GoOut {...props} ap={a} onBack={() => setMode('')} onDid={done} />;
+  if (mode === 'ear') return <GoOut {...props} ap={a} picks={picks} her={pageCoach(n, today)} onBack={() => setMode('')} onDid={done} />;
   if (mode === 'read') return <ReadScreen {...props} n={n} onBack={() => setMode('')} onGo={() => setMode('')} />;
   if (mode === 'dates') return <DatesScreen setToast={setToast} onBack={() => setMode('')} />;
   if (mode === 'won') {
@@ -1456,13 +1458,15 @@ function ApproachScreen(props) {
         <div className="pcoach center"><span>{!nx || nx.stage !== a.stage ? `Level complete: ${STAGES[a.stage][0]}` : `Approach ${n + 1} done`}</span><b>Now you can {a.skill}.</b></div>
         {nx && <div className="ppractice"><b>Next: approach {n + 2}</b>{nx.name}. {nx.goal}</div>}
         <div className="pstack">{nx && <button className="pbtn gold tall" onClick={() => open(n + 1)}>See the next one</button>}<button className="pbtn" onClick={onBack}>Enough for today</button></div>
-        {how ? <CouldHaveSaid {...props} n={n} /> : <button className="plink" onClick={() => setHow(true)}>What could I have said?</button>}
+        {said ? <CouldHaveSaid {...props} n={n} /> : <button className="plink" onClick={() => setSaid(true)}>What could I have said?</button>}
       </Screen>
     );
   }
   const tip = TIPS.find((x) => x[0] === PREP[n][1]);
   const tabs = lineTabs(n, state.favs || [], state.approach?.carry);
-  const cur = tabs.find((t) => t[0] === tab) || tabs[0];
+  const cur = tabs.find((t) => t[0] === tab) || tabs[1];
+  const Lines = (groups) => groups.map(([g, list]) => (
+    <div key={g}><h3>{g}</h3>{list.map((raw) => { const l = cleanLine(raw), k = picks.indexOf(l); return <button key={l} className={k >= 0 ? 'on' : ''} aria-pressed={k >= 0} onClick={() => toggle(l)}><span>{l}{isJoke(raw) && <em>Joke</em>}</span><i>{k >= 0 ? k + 1 : '+'}</i></button>; })}</div>));
   const toggle = (l) => { if (picks.includes(l)) setPicks(picks.filter((x) => x !== l)); else if (picks.length < 3) setPicks([...picks, l]); else setToast('3 lines are enough. Take one out first.'); };
   async function send() {
     setBusy(true);
@@ -1491,10 +1495,13 @@ function ApproachScreen(props) {
           {n > at && <button className="plink" onClick={() => { commit({ approach: { ...state.approach, at: n, log } }); setToast(`You are now on approach ${n + 1}.`); }}>Skip to this one</button>}
         </div>}
       </div>
-      <div className="ptabs"><div className="ppills">{tabs.map(([id, name]) => <button key={id} className={`k-${id} ${cur[0] === id ? 'on' : ''}`} aria-pressed={cur[0] === id} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }}>{name}</button>)}</div></div>
-      <div className="plall">{cur[2].map(([g, list]) => (
-        <div key={g}><h3>{g}</h3>{list.map((raw) => { const l = cleanLine(raw), k = picks.indexOf(l); return <button key={l} className={k >= 0 ? 'on' : ''} aria-pressed={k >= 0} onClick={() => toggle(l)}><span>{l}{isJoke(raw) && <em>Joke</em>}</span><i>{k >= 0 ? k + 1 : '+'}</i></button>; })}</div>))}
-      </div>
+      <h2 className="h2 plhead">Lines for this one</h2>
+      <div className="plall one">{Lines(tabs[0][2])}</div>
+      <button className={`pmoreln ${more ? 'on' : ''}`} aria-expanded={more} onClick={(e) => { const b = e.currentTarget; setMore(!more); if (!more) setTimeout(() => b.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60); }}><span><b>Lines for other moments</b><em>{tabs.slice(1).map((t) => t[1]).join(', ')}</em></span><span className={`pturn ${more ? 'on' : ''}`}><Ico n="next" s={20} /></span></button>
+      {more && <>
+        <div className="ptabs"><div className="ppills">{tabs.slice(1).map(([id, name]) => <button key={id} className={`k-${id} ${cur[0] === id ? 'on' : ''}`} aria-pressed={cur[0] === id} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }}>{name}</button>)}</div></div>
+        <div className="plall">{Lines(cur[2])}</div>
+      </>}
       <div className="papbar"><button className="pbtn line" onClick={done}>I did it</button><button className="pbtn gold" disabled={!picks.length || busy} onClick={send}>{busy ? 'Sending…' : picks.length ? `Send ${picks.length} to lock screen` : 'Pick up to 3 lines'}</button></div>
     </Screen>
   );
@@ -1706,14 +1713,14 @@ async function coachClip(text, voice) {
 const PLACES = [['cafe', 'Café, gym or work space'], ['street', 'Street, shop or bookstore'], ['bar', 'Bar, club or party']];
 const oneOf = (l) => l[Math.floor(Math.random() * l.length)];
 function GoOut(props) {
-  const { onBack, ap, onDid } = props; // ap: coach one approach instead of the 4 rounds
+  const { onBack, ap, onDid, picks, her } = props; // ap: coach one approach instead of the 4 rounds
   const [place, setPlace] = useState('');
   const [round, setRound] = useState(0);
   const [script, setScript] = useState(null); // { name, steps }
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [phase, setPhase] = useState('pick'); // pick | talk | go | log
-  const [voice, setVoice] = useState(() => { try { return localStorage.getItem('coachEar') || (voicePrefs().cloudVoice === 'aura2:thalia' ? 'aura2:helena' : 'aura2:thalia'); } catch { return 'aura2:thalia'; } });
+  const [phase, setPhase] = useState(ap ? 'talk' : 'pick'); // pick | talk | go | log
+  const [voice, setVoice] = useState(() => { if (her) return herVoice(her.who); try { return localStorage.getItem('coachEar') || (voicePrefs().cloudVoice === 'aura2:thalia' ? 'aura2:helena' : 'aura2:thalia'); } catch { return 'aura2:thalia'; } });
   const run = useRef({ id: 0, done: null });
   const wake = useRef(null);
   const now = useRef({});
@@ -1755,7 +1762,7 @@ function GoOut(props) {
   }
   function start(r, p = place) {
     if (ap) {
-      const s = approachScript(ap);
+      const s = approachScript(ap, picks);
       setScript(s); setPhase('talk');
       navigator.wakeLock?.request('screen').then((w) => { wake.current = w; }).catch(() => {});
       return play(s.steps);
@@ -1774,6 +1781,7 @@ function GoOut(props) {
   };
   const jump = (d) => { const s = now.current.script; if (!s) return; const k = Math.max(0, now.current.i + d); if (k >= s.steps.length) { cancel(); setPhase('go'); } else { setPhase('talk'); play(s.steps, k); } };
   useEffect(() => {
+    if (ap) start(0); // you tapped Coach me: it starts by itself
     // Buttons on the earphones and lock screen.
     const ms = navigator.mediaSession;
     try {
@@ -1788,9 +1796,9 @@ function GoOut(props) {
 
   if (phase === 'pick') {
     return (
-      <Screen title={ap ? 'Earphones in' : 'Where are you?'} her={{ who: 'rhea', mood: 'smirk', say: 'I am in your ear. Let us go.' }} onBack={onBack} fill>
+      <Screen title="Where are you?" her={{ who: 'rhea', mood: 'smirk', say: 'I am in your ear. Let us go.' }} onBack={onBack} fill>
         <p className="psum" style={{ margin: 0 }}>Put your earphones in. I'll take you from a deep breath to a hello, one step at a time.</p>
-        <div className="pstack">{ap ? <button className="pbtn gold tall" onClick={() => start(0)}>Start: {ap.name}</button> : PLACES.map(([id, l]) => <button key={id} className="pbtn tall" onClick={() => { setPlace(id); start(0, id); }}>{l}</button>)}</div>
+        <div className="pstack">{PLACES.map(([id, l]) => <button key={id} className="pbtn tall" onClick={() => { setPlace(id); start(0, id); }}>{l}</button>)}</div>
         <div style={{ flex: 1 }} />
         <label style={{ margin: 0 }}>Coach's voice</label>
         <select value={voice} onChange={(e) => { setVoice(e.target.value); try { localStorage.setItem('coachEar', e.target.value); } catch {} }}>{COACH_VOICES.map(([id, l]) => <option key={id} value={id}>{l}</option>)}</select>
@@ -1799,17 +1807,18 @@ function GoOut(props) {
     );
   }
   if (phase === 'log') return <LogScreen {...props} onBack={() => setPhase('go')} onSaved={() => start(Math.min(3, round + 1))} />;
+  if (!script) return null;
   const st = script.steps[Math.min(i, script.steps.length - 1)];
-  const big = phase === 'froze' ? (ap ? ap.small : 'Ask the next person what time it is.') : st.line || st.say;
+  const big = phase === 'froze' ? (ap ? ap.small : 'Ask the next person what time it is.') : phase === 'go' ? script.line : st.line || st.say;
   return (
-    <Screen title={script.name} side={<span className="pside">{ap ? `Approach ${APPROACHES.indexOf(ap) + 1}` : `Round ${round + 1} of 4`}</span>} onBack={() => { cancel(); setPhase('pick'); }} fill>
-      <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : st.line ? 'Your line' : 'Listen'}</span><b>{big}</b><p>{phase === 'talk' ? (st.line && st.say !== st.line && !st.say.includes(st.line) ? st.say : '') : 'Earphones out. Phone in your pocket. Go.'}</p></div>
+    <Screen title={script.name} side={<span className="pside">{ap ? `Approach ${APPROACHES.indexOf(ap) + 1}` : `Round ${round + 1} of 4`}</span>} onBack={() => { cancel(); if (ap) onBack(); else setPhase('pick'); }} fill>
+      <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : phase === 'go' || st.line ? 'Your line' : 'Listen'}</span><b key={big}>{big}</b><p>{phase === 'talk' ? '' : 'Earphones out. Phone in your pocket. Go.'}</p>{phase === 'talk' && script.steps.length > 1 && <i className="pdots" aria-label={`Step ${i + 1} of ${script.steps.length}`}>{script.steps.map((_, k) => <u key={k} className={k <= i ? 'on' : ''} />)}</i>}</div>
       <div className="popts three"><button className="pbtn" onClick={() => { setPhase('talk'); play(script.steps, i); }}>Repeat</button><button className="pbtn" onClick={pause}>{paused ? 'Continue' : 'Pause'}</button><button className="pbtn blue" onClick={() => jump(1)}>Next</button></div>
       <div className="pstack">
-        <button className="pbtn gold tall" onClick={() => { play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); if (ap) onDid(); else setPhase('log'); }}>I did it</button>
+        <button className="pbtn gold tall" onClick={() => { if (ap) { cancel(); return onDid(); } play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); setPhase('log'); }}>I did it</button>
         <button className="pbtn line" onClick={() => { setPhase('froze'); play([{ say: ap ? `That is okay. Smaller one. ${ap.small} Three. Two. One. Go.` : COACH_BACK.froze[0], wait: 0 }], 0, ''); }}>I froze, give me a smaller one</button>
       </div>
-      <button className="plink" onClick={() => { cancel(); const p = ap ? oneOf(ap.say) : clean(oneOf(LINES.find((g) => g[0] === place)[2].filter((l) => !isJoke(l)))); setScript({ ...script, steps: [{ say: p, line: p, wait: 0 }] }); setI(0); setPhase('talk'); play([{ say: p, wait: 0 }]); }}>Give me another line</button>
+      <button className="plink" onClick={() => { cancel(); const p = ap ? oneOf(ap.say.filter((x) => x !== script.line)) : clean(oneOf(LINES.find((g) => g[0] === place)[2].filter((l) => !isJoke(l)))); setScript({ ...script, line: p, steps: [{ say: p, line: p, wait: 0 }] }); setI(0); setPhase('talk'); play([{ say: p, wait: 0 }]); }}>Give me another line</button>
     </Screen>
   );
 }

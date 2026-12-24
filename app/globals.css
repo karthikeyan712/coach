@@ -750,3 +750,10 @@ html.t-you, .paper.rose { --accent: #a8326b; --acct: #8f2a5b; --tint: #f8dbe6; -
 .party { --bg: #0f1b2d; --t1: #fff8ec; --t2: #cbd4df; background: #0f1b2d; color: #fff8ec; } .day .party .btn.ghost { background: none; color: #c9d3df; }
 .pscreen .ptabs { top: var(--top); }
 .crow strong { color: #fff; }
+/* Approach: this one's lines first, the rest folded */
+.plhead { margin-top: 8px; font-size: 22px; } .plhead + .plall { margin-top: -6px; }
+.pmoreln { width: 100%; min-height: 84px; border-radius: 26px; background: #1f7a78; color: #fff; padding: 14px 18px; display: flex; align-items: center; gap: 14px; text-align: left; } .pmoreln > span:first-child { flex: 1; }
+.pmoreln b { display: block; font: 800 19px/1.2 var(--head); } .pmoreln em { display: block; font-style: normal; font-size: 14px; line-height: 1.35; margin-top: 4px; color: #e3f3f0; }
+.pdots { display: flex; justify-content: center; gap: 7px; } .pdots u { width: 9px; height: 9px; border-radius: 5px; background: var(--line3); transition: width 0.25s; } .pdots u.on { background: var(--accent); }
+.pcoach b { animation: lineIn 0.25s ease-out; } @media (prefers-reduced-motion: reduce) { .pcoach b { animation: none; } }
+.papbar { z-index: 6; } .pmoreln { scroll-margin-top: calc(var(--top) + 10px); } .plall.one h3 { display: none; } .plhead + .plall { margin-top: 0; }
