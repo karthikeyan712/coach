@@ -510,7 +510,7 @@ export default function App() {
   const playing = !!state?.days?.[today]?.fun?.on;
   const prog = funProgress(state?.days?.[today]);
   const earned = prog.earned && !state?.days?.[today]?.fun?.told && !state?.days?.[today]?.focus && !asleep && tick.mins >= 12 * 60;
-  const setFun = (on) => { patchDay(today, { fun: { ...(dayOf(today).fun || {}), told: true, on } }); setTab(on ? 'play' : 'now'); if (on && !silent) sayApproach(state, today); };
+  const setFun = (on) => { patchDay(today, { fun: { ...(dayOf(today).fun || {}), told: true, on } }); setTab(on ? 'play' : 'now'); setToast(on ? 'Play mode is on. Tasks are quiet.' : 'Play mode is off. Tasks are back.'); if (on && !silent) sayApproach(state, today); };
   const [party, setParty] = useState(false);
   const [pop, setPop] = useState(null); // a coach slides in
   const seen = useRef(null);
@@ -686,19 +686,21 @@ export default function App() {
 }
 
 // Silent switch: also stops the spoken Shortcuts
-function SilentSwitch({ settings, commit }) {
+// A real switch: the name never changes, the word and the colour say what it is now.
+function Flip({ name, on, onClick, sub }) {
+  return <button className={`flip ${on ? 'on' : ''}`} role="switch" aria-checked={!!on} aria-label={name} onClick={onClick}><span>{name}{sub && <em>{sub}</em>}</span><i aria-hidden="true"><b>{on ? 'ON' : 'OFF'}</b></i></button>;
+}
+function SilentSwitch({ settings, commit, setToast }) {
   const [open, setOpen] = useState(false);
   const on = silentOn(settings);
-  const set = (hours) => { commit({ settings: { quiet: true, quietUntil: hours ? Date.now() + hours * 3600000 : null } }); setOpen(false); };
+  const set = (hours) => { commit({ settings: { quiet: true, quietUntil: hours ? Date.now() + hours * 3600000 : null } }); setOpen(false); setToast(hours ? `Voice is off for ${hours === 1 ? '1 hour' : `${hours} hours`}` : 'Voice is off until you turn it on'); };
   const until = settings.quietUntil ? timeOf(settings.quietUntil) : '';
   return (
     <div className="silent">
-      <button className={`chip-btn ${on ? 'on' : ''}`} onClick={() => (on ? commit({ settings: { quiet: false, quietUntil: null } }) : setOpen(!open))}>
-        <span className={`dot ${on ? 'off' : ''}`} />{on ? `Silent${until ? ` until ${until}` : ''}` : 'Voice on'}
-      </button>
+      <Flip name="Voice" on={!on} sub={on && until ? `back at ${until}` : ''} onClick={() => { if (!on) return setOpen(!open); commit({ settings: { quiet: false, quietUntil: null } }); setToast('Voice is on'); }} />
       {open && !on && (
         <div className="silent-opts">
-          <span className="hint">Go silent for</span>
+          <span className="hint">Turn the voice off for</span>
           <button className="pill" onClick={() => set(1)}>1 hour</button>
           <button className="pill" onClick={() => set(3)}>3 hours</button>
           <button className="pill" onClick={() => set(0)}>Until I turn it off</button>
@@ -778,12 +780,12 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
   return (
     <div className="nowp">
       <div className="nchips">
-        <SilentSwitch settings={state.settings} commit={commit} />
-        <button className={`chip-btn ${day.mvd ? 'gold' : ''}`} aria-pressed={!!day.mvd} onClick={() => patchDay(today, { mvd: !day.mvd })}>{day.mvd ? 'Low-energy day on' : 'Low-energy day'}</button>
+        <SilentSwitch settings={state.settings} commit={commit} setToast={setToast} />
+        <Flip name="Low energy" on={!!day.mvd} onClick={() => { patchDay(today, { mvd: !day.mvd }); setToast(day.mvd ? 'Low-energy day is off' : 'Low-energy day is on. Just 3 things.'); }} />
       </div>
       <Swiper first={playIsOn ? 'Play' : 'Task'}>{playIsOn && slide}{task}{!playIsOn && slide}</Swiper>
       {morningCard}
-      {playing && <button className="banner calm playbar" onClick={() => setFun(false)}><span>Play mode is on. Tasks are quiet.</span><b>Back to work</b></button>}
+      {playing && <div className="banner calm playbar"><span>Tasks are quiet</span><Flip name="Play mode" on onClick={() => setFun(false)} /></div>}
       <div className="stats">
         <div className="stat"><b>{day.started || 0}</b><span>started today</span></div>
         <div className="stat"><b>{minsText((day.focusMins || 0) + (day.focus ? focusMins(day.focus) : 0))}</b><span>focused</span></div>
@@ -876,8 +878,9 @@ function Swiper({ children, first = 'Task' }) {
   useEffect(() => {
     if (swipedOnce || slides.length < 2 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     timers.current = [setTimeout(() => go(1), 5000), setTimeout(() => { go(0); swipedOnce = true; }, 11000)];
-    return () => timers.current.forEach(clearTimeout);
-  }, [slides.length]);
+    window.addEventListener('pointerdown', stop, { once: true }); // you're already using the page: no hint
+    return () => { timers.current.forEach(clearTimeout); window.removeEventListener('pointerdown', stop); };
+  }, [slides.length]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div onPointerDown={stop}>
       <div className="swiper" ref={box} onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
@@ -1376,7 +1379,7 @@ function PlayTab(props) {
       <div className="city">
         <img className="cityimg" src="/coach/city.svg" alt="" draggable="false" />
         <Woman her={her} full onTap={tapNow} />
-        <div className="city-top"><b>{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][wday(today)]} {props.tick.mins >= 17 * 60 ? 'night' : 'today'}</b><button className={`pmode ${playing ? 'on' : ''}`} aria-pressed={playing} onClick={() => setFun(!playing)}>Play mode {playing ? 'on' : 'off'}</button></div>
+        <div className="city-top"><b>{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][wday(today)]}{props.tick.mins >= 17 * 60 ? ' night' : ''}</b><Flip name="Play mode" on={playing} onClick={() => setFun(!playing)} /></div>
         <button className="bub" onClick={() => speakHer(her, true)} aria-label={`${her.say} Tap to hear it.`}>{her.say}</button>
         <div className="city-in">
           <span>{ap >= APPROACHES.length ? 'All 30 done' : did ? 'Done today ✓' : `Approach ${ap + 1} of ${APPROACHES.length}`}</span>

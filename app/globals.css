@@ -766,3 +766,10 @@ html.t-you, .paper.rose { --accent: #a8326b; --acct: #8f2a5b; --tint: #f8dbe6; -
 html:has(.overlay), html:has(.pscreen), html:has(.overlay) body, html:has(.pscreen) body { overflow: hidden; } .pscreen { overscroll-behavior: contain; }
 .vnow { margin: 10px 0; font-size: 16px; line-height: 1.45; } .vrow { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line2); font-size: 16px; } .vrow > b { width: 76px; flex: none; font-size: 15px; } .vrow em { display: block; font-style: normal; font-size: 14px; line-height: 1.4; color: var(--t2); margin-top: 2px; } .vrow.ok span { color: var(--good); font-weight: 600; } .vrow.ok em { font-weight: 400; } .vrow.gone span { color: var(--bad); font-weight: 600; }
 .vrow em { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Switches that say ON or OFF */
+.flip { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 6px 5px 14px; border-radius: 22px; background: rgba(0, 0, 0, 0.34); color: #fff; font-size: 14px; font-weight: 700; white-space: nowrap; flex: none; }
+.flip span { text-align: left; } .flip em { display: block; font-style: normal; font-size: 12px; font-weight: 500; }
+.flip i { position: relative; width: 62px; height: 32px; border-radius: 16px; background: #5d6068; flex: none; transition: background 0.2s; } .flip i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 13px; background: #fff; transition: transform 0.2s; }
+.flip i b { position: absolute; right: 7px; top: 0; font: 800 12px/32px var(--head); color: #fff; } .flip.on i { background: #1f9d5b; box-shadow: 0 0 0 2px #fff; } .flip.on i::after { transform: translateX(30px); } .flip.on i b { right: auto; left: 9px; }
+.playbar .flip { background: rgba(0, 0, 0, 0.06); color: inherit; } .playbar .flip.on i { box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .flip i, .flip i::after { transition: none; } }
