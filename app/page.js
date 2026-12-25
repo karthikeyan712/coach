@@ -2,9 +2,10 @@
 import { hubCoach, pageCoach, nowCoach, tapHer, warmth, planCoach, focusCoach, rescueCoach, reviewCoach, weekCoach, cheer, HER_VOICE, COACHES } from '@/lib/women';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { KINDS, RESETS, HARDER } from '@/lib/rescue';
-import { STYLES, STYLE_KEYS, styleKey, styleLine } from '@/lib/styles';
+import { STYLES, STYLE_KEYS, styleKey, styleLine, hostOf } from '@/lib/styles';
 import { LINES, HEAT, AUDIT, TIPS, clean, fromBook, isJoke, mixed } from '@/lib/lines';
 import { STAGES, APPROACHES, HER, BLANK, PREP, PLAY, READING, apAt, fearChange, approachScript, isPlayBlock, nextApproach, doneToday, playSay, readSay, STUCK, tripMins } from '@/lib/approach';
+import { RUNGS, RUNG_NAME, SCENES, GROUPS, sceneOf, IFS, WARM, DRILLS, LADDER, sparkPlan, quickLook, cardsOf } from '@/lib/spark';
 import { CHAPTERS } from '@/lib/chapters';
 import { lineTabs, cleanLine } from '@/lib/approachlines';
 import { DATES, weekLook } from '@/lib/outside';
@@ -71,7 +72,9 @@ function silentWav() {
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 }
 // Follow the iPhone's silent slider. "ambient" sound is muted by the slider; the default for a page playing audio is not.
+let earOn = false; // Spark is in your ear: nothing else may speak or change the sound mode
 function followSlider(on = true) {
+  if (earOn) return;
   try { if (navigator.audioSession) navigator.audioSession.type = on ? 'ambient' : 'auto'; } catch {}
 }
 function unlockAudio() {
@@ -88,7 +91,7 @@ function stopSpeaking() {
   window.speechSynthesis?.cancel();
 }
 async function speak(text, as) { // as: a coach's voice for this one line
-  if (!text || typeof window === 'undefined') return;
+  if (!text || typeof window === 'undefined' || earOn) return;
   const p = { rate: 1, pitch: 1.05, engine: 'cloud', ...voicePrefs() };
   const id = ++speakId;
   stopSpeaking();
@@ -125,7 +128,7 @@ let hush = false; // Silent is on, or you're asleep
 const talking = (who) => { if (typeof document !== 'undefined') document.documentElement.dataset.talk = who; };
 const herVoice = (who) => { try { return JSON.parse(localStorage.getItem('herVoices') || '{}')[who] || HER_VOICE[who][0]; } catch { return HER_VOICE[who][0]; } };
 async function speakHer(her, asked) { // asked: you tapped the words yourself, so it plays in Silent too
-  if (!her?.say || typeof window === 'undefined' || (hush && !asked)) return;
+  if (!her?.say || typeof window === 'undefined' || earOn || (hush && !asked)) return;
   const [, rate, pitch] = HER_VOICE[her.who], p = voicePrefs(), id = ++speakId, end = () => { if (id === speakId) talking(''); };
   stopSpeaking();
   if (p.engine !== 'device' && !cloudOff) {
@@ -413,6 +416,7 @@ export default function App() {
     if (t) { playOpen = q.get('open') || ''; setTab(t === 'courage' ? 'play' : t); window.history.replaceState(null, '', '/'); }
     opened();
   }, [key, opened]);
+  useEffect(() => { if (key) keepPush(api); }, [key, api]); // the iPhone sometimes drops the connection: check it on every open
   useEffect(() => {
     if (!key) return;
     const t = setInterval(load, 60000);
@@ -470,6 +474,7 @@ export default function App() {
       if (patch.audit) st.audit = { ...st.audit, ...patch.audit };
       if (patch.chatLog) st.chatLog = patch.chatLog;
       if (patch.approach) st.approach = patch.approach;
+      if (patch.spark) { const s = { ...(st.spark || {}) }; for (const k of Object.keys(patch.spark)) s[k] = ['known', 'mine', 'drills'].includes(k) ? { ...(s[k] || {}), ...patch.spark[k] } : patch.spark[k]; st.spark = s; }
       if ('out' in patch) st.out = patch.out;
       if (patch.favs) st.favs = patch.favs;
       if ('mystery' in patch) st.mystery = patch.mystery;
@@ -711,7 +716,7 @@ function SilentSwitch({ settings, commit, setToast }) {
 }
 
 // ---------- NOW ----------
-function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall, playing, setFun, morningCard }) {
+function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlock, commit, patchDay, startTask, setRescue, setTab, setToast, line, sleepCall, playing, setFun, morningCard, api, coach }) {
   const day = dayOf(today);
   const [tapped, setTapped] = useState(''); // what you just did: she reacts for a few seconds
   useEffect(() => { if (!tapped) return; const t = setTimeout(() => setTapped(''), 9000); return () => clearTimeout(t); }, [tapped]);
@@ -754,7 +759,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
 
   const later = everything.filter((b) => toMin(b.start) > tick.mins && !b.done && b.id !== hero?.id).slice(0, 3);
   const total = blocks.filter((b) => !SKIP_TYPES.includes(b.type)).length;
-  const her = nowCoach({ warm: warmth(state, today)[0].level, date: today, mins: tick.mins, tapped, playing, onBreak, lowDay: day.mvd, none: !hero, left: total - finished > 0 || !total, pushed: hero ? hero.block?.skips || hero.task?.skips || 0 : 0, missed: missed.length, started: day.started || 0, done: finished });
+  const her = nowCoach({ warm: warmth(state, today)[0].level, date: today, mins: tick.mins, tapped, playing, onBreak, style: coach, lowDay: day.mvd, none: !hero, left: total - finished > 0 || !total, pushed: hero ? hero.block?.skips || hero.task?.skips || 0 : 0, missed: missed.length, started: day.started || 0, done: finished });
   useEffect(() => { if (tapped) speakHer(her); }, [tapped]); // eslint-disable-line react-hooks/exhaustive-deps
   const task = (
     <div className="nslide">
@@ -784,6 +789,7 @@ function NowTab({ state, today, dayOf, tick, current, setTask, dropTask, editBlo
         <Flip name="Low energy" on={!!day.mvd} onClick={() => { patchDay(today, { mvd: !day.mvd }); setToast(day.mvd ? 'Low-energy day is off' : 'Low-energy day is on. Just 3 things.'); }} />
       </div>
       <Swiper first={playIsOn ? 'Play' : 'Task'}>{playIsOn && slide}{task}{!playIsOn && slide}</Swiper>
+      <PushFix api={api} setToast={setToast} />
       {morningCard}
       {playing && <div className="banner calm playbar"><span>Tasks are quiet</span><Flip name="Play mode" on onClick={() => setFun(false)} /></div>}
       <div className="stats">
@@ -1325,7 +1331,7 @@ const ICONS = {
   ear: <><path d="M4 14v-2a8 8 0 0 1 16 0v2" /><path d="M4 14a2 2 0 0 1 2-2h1v7H6a2 2 0 0 1-2-2zM20 14a2 2 0 0 0-2-2h-1v7h1a2 2 0 0 0 2-2z" /></>,
   chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />, book: <path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14" />,
   heart: <path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.200 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z" />,
-  plus: <path d="M12 5v14M5 12h14" />,
+  plus: <path d="M12 5v14M5 12h14" />, spark: <path d="M12 3c.6 4.600 3.400 7.400 8 8-4.600.6-7.400 3.400-8 8-.6-4.600-3.400-7.400-8-8 4.600-.6 7.400-3.400 8-8z" />,
   bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />, dice: <><rect x="4" y="4" width="16" height="16" rx="4" /><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01" strokeWidth="2.6" /></>,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, mail: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M4 7l8 6 8-6" /></>,
 };
@@ -1362,6 +1368,7 @@ function PlayTab(props) {
   useEffect(() => { if (!scr) greetOnce('play', today, her); }, [scr]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = stepOf(state);
   const at = Math.min(STEPS.length - 1, state.playStep || 0);
+  if (scr === 'spark') return <SparkScreen {...props} onBack={back} onLog={() => setScr('log')} />;
   if (scr === 'out') return <GoOut {...props} onBack={back} />;
   if (scr === 'approach' || scr === 'after') return <ApproachScreen {...props} onBack={back} />;
   if (scr === 'read') return <ReadScreen {...props} onBack={back} onGo={() => setScr('approach')} />;
@@ -1388,6 +1395,7 @@ function PlayTab(props) {
       </div>
       <button className="pgoin" onClick={() => setScr('approach')}>{ap >= APPROACHES.length ? 'Open' : `${did ? 'Open' : 'Start'} approach ${ap + 1}`}</button>
       <p className="pwhen">{did ? 'You did one today. More is a bonus.' : slot && !slot.done ? `Play time ${nice(slot.start)}${missed ? ' has passed. It still counts.' : ''}` : 'One a day'}</p>
+      <button className="psparkb" onClick={() => setScr('spark')}><Ico n="spark" s={30} /><span><b>Spark</b><em>{goLine(props) || 'Whole conversations, from hello to asking her out'}</em></span><Ico n="next" s={20} /></button>
       <div className="ptwo">
         <button className="phelp ear" onClick={() => setScr('out')}><Ico n="ear" /><b>I'm outside. Coach me.</b></button>
         <button className="phelp" onClick={() => setScr('blank')}><Ico n="chat" /><b>My mind went blank</b></button>
@@ -1401,6 +1409,313 @@ function PlayTab(props) {
       </div>
       <button className="pdark" onClick={() => setScr('dark')}>After dark<Ico n="lock" s={20} /></button>
     </div>
+  );
+}
+
+// ---- Spark: one whole conversation, from hello to asking her out. Rehearse at home, then hear it in your ear.
+const nameIn = (t, state) => t.replace(/\bKoach\b/g, state.profile?.name?.trim() || 'Koach');
+const withMine = (scene, state, on = true) => ({ ...scene, talk: scene.talk.map((t, i) => ({ ...t, own: on && !!state.spark?.mine?.[`${scene.id}:${i}`], you: (on && state.spark?.mine?.[`${scene.id}:${i}`]) || nameIn(t.you, state), her: nameIn(t.her, state) })) });
+const goLine = ({ dayOf, today }) => { const g = dayOf(today).go; return g?.at && !g.done ? `${sceneOf(g.place).name} at ${nice(g.at)}` : ''; };
+
+function SparkScreen(props) {
+  const { state, commit, onBack, onLog } = props;
+  const [scr, setScr] = useState('');
+  const sp = state.spark || {}, scene = sceneOf(sp.place), back = () => setScr('');
+  const known = cardsOf(scene).filter((c) => sp.known?.[c.id]).length;
+  if (scr === 'where') return (
+    <Screen tone="wine" title="Where?" onBack={back}>
+      {GROUPS.map((g) => <div key={g} className="spgroup"><span>{g}</span><div className="spchips">{SCENES.filter((s) => s.group === g).map((s) => <button key={s.id} className={s.id === scene.id ? 'on' : ''} onClick={() => { commit({ spark: { place: s.id } }); back(); }}>{s.name}</button>)}</div></div>)}
+    </Screen>
+  );
+  if (scr === 'talk') return <SparkRehearse {...props} scene={scene} onBack={back} onEar={() => setScr('ear')} />;
+  if (scr === 'ear') return <SparkEar {...props} scene={scene} onBack={back} onLog={onLog} />;
+  if (scr === 'ifs') return (
+    <Screen tone="wine" title="If she says..." onBack={back}>
+      <div className="pstack">{IFS.map(([a, b, k, tip]) => <div key={a} className={`spif ${k}`}><span>{a}</span><button onClick={() => speakPrivate(nameIn(b, state))}>{nameIn(b, state)}</button><em>{k === 'stop' ? 'Then go. ' : k === 'slow' ? 'One step down. ' : ''}{tip}</em></div>)}</div>
+    </Screen>
+  );
+  if (scr.startsWith('d:')) return <SparkDrill key={scr} {...props} d={DRILLS.find((x) => x.id === scr.slice(2))} onBack={back} />;
+  return (
+    <Screen tone="wine" title="Spark" sub="Real-life conversations" her={{ who: 'maya', mood: 'talk', say: 'First we rehearse. Then you go and do it for real.' }} onBack={onBack}>
+      <button className="spwhere" onClick={() => setScr('where')}><span>Where<b>{scene.name}</b></span><em>Change</em></button>
+      <p className="psub">{scene.tip}</p>
+      <div className="ptwo">
+        <button className="spbig one" onClick={() => setScr('talk')}><Ico n="book" /><b>Rehearse</b><em>{known ? `${known} of ${scene.talk.length} lines known` : 'Read, memorise, write'}</em></button>
+        <button className="spbig two" onClick={() => setScr('ear')}><Ico n="ear" /><b>In my ear</b><em>Plays while you are there</em></button>
+      </div>
+      <SparkGo {...props} scene={scene} onLog={onLog} />
+      <button className="spwhere" onClick={() => setScr('ifs')}><span>She says something else?<b>If she says...</b></span><Ico n="next" s={20} /></button>
+      <div><h2 className="h2">Practice</h2>
+        <div className="splist">{DRILLS.map((d) => { const x = sp.drills?.[d.id]; return <button key={d.id} onClick={() => setScr(`d:${d.id}`)}><i className={x?.done ? 'on' : ''}>{x?.done ? '✓' : ''}</i><span><b>{d.name}</b><em>{d.count ? `${x?.date === props.today ? x.n || 0 : 0} of ${d.count} today` : `${d.mins} min`} · {d.book}</em></span><Ico n="next" s={18} /></button>; })}</div>
+      </div>
+    </Screen>
+  );
+}
+
+// You pick the time, she holds you to it (three notifications).
+function SparkGo({ state, today, tick, dayOf, patchDay, scene, onLog, setToast }) {
+  const g = dayOf(today).go, [pick, setPick] = useState(false), [small, setSmall] = useState(-1);
+  const near = Math.min(27 * 60, Math.ceil((tick.mins + 45) / 15) * 15);
+  const times = [near, 18 * 60 + 30, 20 * 60].filter((m, i, a) => m > tick.mins + 10 && a.indexOf(m) === i).sort((a, b) => a - b).map(fromMin);
+  const [own, setOwn] = useState(fromMin(near));
+  const set = (at) => { patchDay(today, { go: { at, place: scene.id } }); setPick(false); setSmall(-1); setToast(`Set for ${nice(at)}. You get a push 20 minutes before.`); };
+  if (small >= 0) return <div className="spgo"><b>Then only this:</b><p className="spsmall">{LADDER[small]}</p><div className="popts"><button className="pbtn" onClick={() => setSmall(Math.max(0, small - 1))} disabled={!small}>Even smaller</button><button className="pbtn gold" onClick={() => { setSmall(-1); if (g) patchDay(today, { go: { ...g, done: 'small' } }); setToast('Go now. Phone in your pocket.'); }}>I will do it</button></div></div>;
+  if (g?.at && !g.done && !pick) {
+    const past = tick.mins >= toMin(g.at) + 20;
+    return <div className="spgo"><b>{past ? 'Did you go?' : `${sceneOf(g.place).name} at ${nice(g.at)}`}</b><div className="popts"><button className="pbtn" onClick={() => setSmall(past ? 3 : 2)}>{past ? 'Not yet' : 'I do not feel like it'}</button><button className="pbtn gold" onClick={() => { patchDay(today, { go: { ...g, done: 'yes' } }); onLog(); }}>I went</button></div>{!past && <button className="plink" onClick={() => setPick(true)}>Change the time</button>}</div>;
+  }
+  return (
+    <div className="spgo"><b>{g?.done === 'yes' ? 'You went today. Again?' : 'When will you go today?'}</b>
+      <div className="spchips">{times.map((t) => <button key={t} onClick={() => set(t)}>{nice(t)}</button>)}</div>
+      <div className="sptime"><input type="time" aria-label="Another time" value={own} onChange={(e) => setOwn(e.target.value)} /><button className="pbtn" onClick={() => own && set(own)}>Set</button></div>
+    </div>
+  );
+}
+
+function SparkRehearse({ state, commit, setToast, scene: raw, onBack, onEar }) {
+  const [tab, setTab] = useState('read');
+  const scene = withMine(raw, state), sp = state.spark || {};
+  const rungs = RUNGS.filter((r) => scene.talk.some((t) => t.r === r.id));
+  return (
+    <Screen tone="wine" title={scene.name} onBack={onBack}>
+      <div className="seg sptabs">{[['read', 'Read'], ['mem', 'Memorise'], ['write', 'Make it mine']].map(([id, l]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{l}</button>)}</div>
+      {tab === 'read' && <>
+        {scene.short && <p className="psub">A short one on purpose. Here she cannot easily leave, or has no time, so stay light.</p>}
+        {rungs.map((r) => (
+          <section key={r.id} className="sprung">
+            <div className="sphead"><i>{RUNGS.indexOf(r) + 1}</i><span><b>{r.name}</b><em>{r.goal}</em></span></div>
+            <ul>{r.how.map((h) => <li key={h}>{h}</li>)}</ul>
+            {scene.talk.map((t, i) => t.r === r.id && <div key={i} className="sppair"><button className="me" onClick={() => speakPrivate(t.you)}>{t.own && <u>Your version</u>}{t.you}</button><p className="she">{t.her}</p></div>)}
+            <div className="spsign"><p><b>Go on if</b>{r.up}</p><p><b>Ease off if</b>{r.down}</p></div>
+          </section>
+        ))}
+        <button className="pbtn gold tall" onClick={() => setTab('mem')}>Now memorise it</button>
+      </>}
+      {tab === 'mem' && <SparkCards key={scene.id} scene={scene} known={sp.known || {}} commit={commit} onEar={onEar} />}
+      {tab === 'write' && <SparkMine raw={raw} state={state} commit={commit} setToast={setToast} />}
+    </Screen>
+  );
+}
+// Fill in the blanks, then from memory.
+const gapsOf = (t, n = 3) => { const w = t.split(' '), ok = w.map((x, i) => [x.replace(/[^\w']/g, ''), i]).filter(([x, i]) => x.length > 3 && i > 0); const step = Math.max(1, Math.floor(ok.length / n)); return ok.filter((_, i) => i % step === step - 1).slice(0, n).map(([, i]) => i); };
+function SparkCards({ scene, known, commit, onEar }) {
+  const cards = cardsOf(scene);
+  const [i, setI] = useState(() => Math.max(0, cards.findIndex((c) => !known[c.id])));
+  const [hard, setHard] = useState(false);
+  const [got, setGot] = useState([]);
+  const [bad, setBad] = useState('');
+  const [show, setShow] = useState(false);
+  const c = cards[i], n = cards.filter((x) => known[x.id]).length;
+  const reset = () => { setGot([]); setBad(''); setShow(false); };
+  const go = (k) => { setI((k + cards.length) % cards.length); reset(); };
+  const ws = c.back.split(' '), gaps = gapsOf(c.back), bare = (x) => x.replace(/[^\w']/g, '');
+  const bank = gaps.map((g) => bare(ws[g])).sort((a, b) => a.localeCompare(b));
+  const full = hard ? show : got.length >= gaps.length;
+  const left = bank.filter((w, k) => bank.slice(0, k + 1).filter((x) => x === w).length > got.filter((x) => x === w).length);
+  const tap = (w) => { if (w === bare(ws[gaps[got.length]])) { setGot([...got, w]); setBad(''); } else setBad(w); };
+  return (
+    <>
+      <div className="row-between spcount"><span>{n} of {cards.length} known</span><button className="plink" onClick={() => { setHard(!hard); reset(); }}>{hard ? 'Fill in the blanks' : 'From memory'}</button></div>
+      <div className="spcard">
+        <span>{RUNG_NAME[c.r]}{i ? ' · she says' : ''}</span><p>{c.front}</p>
+        <span>You say</span>
+        <b>{hard ? (show ? c.back : 'Say it out loud first.') : ws.map((w, k) => { const g = gaps.indexOf(k); return g < 0 ? `${w} ` : <span key={k} className={`gap ${g < got.length ? 'on' : ''}`}>{g < got.length ? w : ' '}{' '}</span>; })}</b>
+      </div>
+      {!full && !hard && <><div className="spchips mid">{left.map((w, k) => <button key={w + k} className={bad === w ? 'no' : ''} onClick={() => tap(w)}>{w}</button>)}</div><p className="psub" style={{ textAlign: 'center', minHeight: 22 }}>{bad ? 'Not that one yet.' : 'Tap the missing words in order.'}</p></>}
+      {!full && hard && <button className="pbtn gold tall" onClick={() => setShow(true)}>Show the line</button>}
+      {full && <><p className="psub" style={{ textAlign: 'center' }}>Now say it out loud, slowly.</p><div className="popts"><button className="pbtn" onClick={() => { if (known[c.id]) commit({ spark: { known: { [c.id]: 0 } } }); go(i + 1); }}>Again later</button><button className="pbtn gold" onClick={() => { commit({ spark: { known: { [c.id]: 1 } } }); go(i + 1); }}>I know it</button></div></>}
+      {n >= cards.length && <button className="pbtn blue tall" onClick={onEar}>You know it all. Hear it in your ear</button>}
+      <div className="row-between"><button className="plink" onClick={() => go(i - 1)}>Previous</button><span className="psub">{i + 1} / {cards.length}</span><button className="plink" onClick={() => go(i + 1)}>Skip</button></div>
+    </>
+  );
+}
+function SparkMine({ raw, state, commit, setToast }) {
+  const mine = state.spark?.mine || {}, [open, setOpen] = useState(-1), [text, setText] = useState('');
+  return (
+    <>
+      <p className="psub">Say it your way. Tap a line and write how you would really say it. Saved only in your app.</p>
+      <div className="pstack">{raw.talk.map((t, i) => { const id = `${raw.id}:${i}`; return (
+        <div key={id} className="spmine">
+          <button onClick={() => { setOpen(open === i ? -1 : i); setText(mine[id] || nameIn(t.you, state)); }}><em>{RUNG_NAME[t.r]}{mine[id] ? ' · yours' : ''}</em>{mine[id] || nameIn(t.you, state)}</button>
+          {open === i && <><Field area value={text} onChange={setText} placeholder="Your words" /><div className="popts" style={{ marginTop: 8 }}><button className="pbtn" onClick={() => { commit({ spark: { mine: { [id]: '' } } }); setOpen(-1); }}>Use the original</button><button className="pbtn gold" onClick={() => { commit({ spark: { mine: { [id]: text.trim() } } }); setOpen(-1); setToast('Saved.'); }}>Save</button></div></>}
+        </div>); })}</div>
+      <h2 className="h2">Words she can feel</h2>
+      <p className="psub">Slip one into your lines. Pause just before it.</p>
+      <div className="pstack">{WARM.map(([w, x]) => <button key={w} className="spword" onClick={() => speakPrivate(x)}><b>{w}</b><span>{x}</span></button>)}</div>
+    </>
+  );
+}
+
+function SparkDrill({ d, state, commit, today, setToast, onBack }) {
+  const x = state.spark?.drills?.[d.id] || {}, [a, setA] = useState(() => (d.fields || []).map((_, i) => x.a?.[i] || '')), [w, setW] = useState(0);
+  const save = (p) => commit({ spark: { drills: { [d.id]: { ...x, ...p, date: today } } } });
+  const n = x.date === today ? x.n || 0 : 0;
+  return (
+    <Screen tone="wine" title={d.name} side={<span className="pside">{d.book}</span>} onBack={onBack} fill>
+      <p className="spwhy">{d.why}</p>
+      {d.fields && <><div className="pstack">{d.fields.map(([q, eg], i) => <div key={q} className="spq"><b>{q}</b><em>For example: {eg}</em><Field area value={a[i]} onChange={(v) => setA(a.map((y, k) => (k === i ? v : y)))} placeholder="Your turn" /></div>)}</div><button className="pbtn gold tall" disabled={!a.some((y) => y.trim())} onClick={() => { save({ a: a.map((y) => y.trim()), done: 1 }); setToast('Saved. Now say them out loud.'); onBack(); }}>Save</button></>}
+      {d.ways && <><div className="pcoach"><span>{w + 1} of {d.ways.length} · {d.ways[w]}</span><b key={w}>{d.line}</b></div><button className="pbtn gold tall" onClick={() => { if (w + 1 < d.ways.length) return setW(w + 1); save({ done: 1 }); setToast('Good. Your voice is awake now.'); onBack(); }}>{w + 1 < d.ways.length ? 'Said it. Next' : 'Finish'}</button></>}
+      {d.count && <><div className="pcoach center"><b className="spn">{n}</b><p>of {d.count} {d.unit} today</p></div><div style={{ flex: 1 }} /><button className="pbtn gold tall" onClick={() => save({ n: n + 1, ...(n + 1 >= d.count ? { done: 1 } : {}) })}>{n >= d.count ? 'One more' : 'Did one'}</button></>}
+    </Screen>
+  );
+}
+
+// ---- In my ear: the whole talk is made into ONE sound file, so it keeps playing with the screen locked,
+// and one press on the earphones pauses it, wherever you are.
+const EAR_VOICE = { you: 'aura:orion', her: 'aura:asteria', cue: 'aura:luna' };
+const earText = (t) => t.replace(/\bKoach\b/g, 'your name');
+async function earClip(text, who) { // -> { buf, light }
+  const box = await window.caches?.open('coach-ear').catch(() => null), key = (v) => `/ear/${encodeURIComponent(`${v}|${text}`)}`;
+  const old = await box?.match(key(EAR_VOICE[who])).catch(() => null);
+  if (old) return { buf: await old.arrayBuffer() };
+  const res = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-coach-key': localStorage.getItem('coachKey') || '' }, body: JSON.stringify({ text, voice: EAR_VOICE[who], light: true }) }).catch(() => null);
+  if (!res?.ok) {
+    const l = await box?.match(key('melo')).catch(() => null);
+    if (l) return { buf: await l.arrayBuffer(), light: true };
+    throw new Error(res ? `voice ${res.status}` : 'offline');
+  }
+  const light = res.headers.get('x-light') === '1', blob = await res.blob();
+  await box?.put(key(light ? 'melo' : EAR_VOICE[who]), new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {});
+  return { buf: await blob.arrayBuffer(), light };
+}
+const EAR_RATE = 24000, EAR_TAIL = 40; // seconds of silence at the end: "paused" plays this quietly, so the iPhone never lets go of the sound
+async function buildTrack(plan, onStep, alive) {
+  const parts = [], ctx = new OfflineAudioContext(1, 1, EAR_RATE);
+  for (let i = 0; i < plan.length; i++) {
+    if (!alive()) throw new Error('left');
+    onStep(i);
+    const { buf, light } = await earClip(earText(plan[i].text), plan[i].kind);
+    const d = (await ctx.decodeAudioData(buf.slice(0))).getChannelData(0);
+    let a = 0, b = d.length - 1; // cut the silence around the words
+    while (a < b && Math.abs(d[a]) < 0.008) a++;
+    while (b > a && Math.abs(d[b]) < 0.008) b--;
+    a = Math.max(0, a - 1200); b = Math.min(d.length, b + 2400);
+    parts.push({ d, a, b, step: light ? { you: 0.86, her: 1.08, cue: 0.98 }[plan[i].kind] : 1 }); // the simple voice is one person: change its height so you can tell them apart
+  }
+  const lead = EAR_RATE, len = (p) => Math.floor((p.b - p.a) / p.step);
+  const total = lead + parts.reduce((n, p, i) => n + len(p) + Math.round(plan[i].gap * EAR_RATE), 0), all = total + EAR_TAIL * EAR_RATE;
+  const bytes = new ArrayBuffer(44 + all * 2), v = new DataView(bytes), pcm = new Int16Array(bytes, 44), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + all * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, EAR_RATE, true); v.setUint32(28, EAR_RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, all * 2, true);
+  let o = lead; const at = [];
+  parts.forEach((p, i) => {
+    at.push(o / EAR_RATE);
+    const n = len(p);
+    for (let k = 0; k < n; k++) { const x = p.a + k * p.step, j = Math.floor(x), y = p.d[j] + ((p.d[j + 1] ?? p.d[j]) - p.d[j]) * (x - j); pcm[o + k] = Math.max(-1, Math.min(1, y)) * 32000; }
+    o += n + Math.round(plan[i].gap * EAR_RATE);
+  });
+  return { url: URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })), at, end: total / EAR_RATE };
+}
+const EAR_MODES = [['live', 'I am there now', 'I whisper your next line, then stay quiet while you say it and she answers.'], ['turn', 'Say it after me', 'Practice alone: hear a line, repeat it, hear her answer.'], ['both', 'Listen to us both', 'The whole talk, like a podcast.']];
+const EAR_PACE = [['quick', 'Quick'], ['normal', 'Normal'], ['slow', 'More time']];
+function SparkEar({ state, scene: raw, onBack, onLog, commit, today }) {
+  const pref = () => { try { return JSON.parse(localStorage.getItem('sparkEar') || '{}'); } catch { return {}; } };
+  const [mode, setMode] = useState(() => pref().mode || 'live'), [pace, setPace] = useState(() => pref().pace || 'normal'), [own, setOwn] = useState(() => !!pref().own);
+  const [phase, setPhase] = useState('ready'); // ready | making | go (made, tap to start) | play | end
+  const [step, setStep] = useState(0), [i, setI] = useState(0), [paused, setPaused] = useState(false), [note, setNote] = useState('');
+  const el = useRef(null), tr = useRef(null), hold = useRef(-1), alive = useRef(0), plan = useRef([]), heldAt = useRef(0), dev = useRef(null);
+  const scene = withMine(raw, state, own), hasMine = raw.talk.some((_, k) => state.spark?.mine?.[`${raw.id}:${k}`]);
+  const keep = (p) => { try { localStorage.setItem('sparkEar', JSON.stringify({ mode, pace, own, ...p })); } catch {} };
+  const off = () => { // let go of the sound
+    alive.current++; clearTimeout(dev.current?.t); dev.current = null; window.speechSynthesis?.cancel();
+    if (el.current) { el.current.ontimeupdate = el.current.onended = el.current.onpause = null; el.current.pause(); el.current.removeAttribute('src'); }
+    if (tr.current) URL.revokeObjectURL(tr.current.url);
+    tr.current = null; hold.current = -1; earOn = false; followSlider();
+    const ms = navigator.mediaSession; try { ['play', 'pause', 'nexttrack', 'previoustrack', 'stop'].forEach((a) => ms?.setActionHandler(a, null)); } catch {}
+  };
+  useEffect(() => off, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function make() {
+    const id = ++alive.current; setPhase('making'); setNote(''); setStep(0);
+    const seed = Math.floor(Math.random() * 97);
+    plan.current = sparkPlan(scene, mode, pace, seed);
+    try {
+      const t = await buildTrack(plan.current, setStep, () => alive.current === id);
+      if (alive.current !== id) return URL.revokeObjectURL(t.url);
+      tr.current = t; setPhase('go');
+    } catch (e) {
+      if (alive.current !== id) return;
+      setNote(e.message === 'offline' ? 'No internet, and this one is not saved yet.' : "Today's voices are used up.");
+      setPhase('go');
+    }
+  }
+  function begin() {
+    setI(0); setPaused(false); setPhase('play');
+    if (!tr.current) return deviceFrom(0); // the iPhone's own voice, only while the screen is on
+    stopSpeaking(); ++speakId;
+    earOn = true; try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    const a = el.current || (el.current = new Audio()); a.playsInline = true; a.src = tr.current.url; hold.current = -1;
+    a.ontimeupdate = () => {
+      const t = tr.current; if (!t) return;
+      if (hold.current >= 0) { if (Date.now() - heldAt.current > 15 * 60000) a.pause(); else if (a.currentTime > t.end + EAR_TAIL - 6) a.currentTime = t.end + 1; return; }
+      if (a.currentTime >= t.end) { a.pause(); return setPhase('end'); }
+      let k = 0; while (k + 1 < t.at.length && t.at[k + 1] <= a.currentTime + 0.05) k++;
+      setI(k);
+    };
+    a.onended = () => { if (hold.current < 0) setPhase('end'); };
+    a.onpause = () => { if (hold.current < 0 && tr.current && a.currentTime < tr.current.end) setPaused(true); }; // a call came in, or you took the earphones out
+    a.onplay = () => { if (hold.current < 0) setPaused(false); };
+    a.play().catch(() => setPaused(true));
+    const ms = navigator.mediaSession;
+    try {
+      if (window.MediaMetadata) ms.metadata = new window.MediaMetadata({ title: 'Coach', artist: 'Audio', artwork: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }] });
+      ms.setActionHandler('play', toggle); ms.setActionHandler('pause', toggle); ms.setActionHandler('nexttrack', () => jump(1)); ms.setActionHandler('previoustrack', () => jump(-1));
+    } catch {}
+  }
+  function toggle() {
+    const a = el.current, t = tr.current;
+    if (dev.current) { if (dev.current.on) { clearTimeout(dev.current.t); dev.current.on = false; ++dev.current.id; window.speechSynthesis?.cancel(); setPaused(true); } else { setPaused(false); deviceFrom(dev.current.i); } return; }
+    if (!a || !t) return;
+    if (hold.current >= 0) { a.currentTime = hold.current; hold.current = -1; setPaused(false); if (a.paused) a.play().catch(() => setPaused(true)); }
+    else if (a.paused) a.play().catch(() => {});
+    else { hold.current = a.currentTime; heldAt.current = Date.now(); a.currentTime = t.end + 1; setPaused(true); }
+  }
+  function jump(d) {
+    const from = dev.current ? dev.current.i : (() => { const t = tr.current, now = hold.current >= 0 ? hold.current : el.current?.currentTime || 0; let k = 0; while (t && k + 1 < t.at.length && t.at[k + 1] <= now + 0.05) k++; return k; })();
+    const k = Math.max(0, Math.min(plan.current.length - 1, from + d)); setI(k); setPaused(false);
+    if (dev.current) return deviceFrom(k);
+    if (!tr.current || !el.current) return;
+    hold.current = -1; el.current.currentTime = Math.max(0, tr.current.at[k] - 0.1); if (el.current.paused) el.current.play().catch(() => {});
+  }
+  function deviceFrom(k) {
+    clearTimeout(dev.current?.t); const id = (dev.current?.id || 0) + 1; dev.current = { i: k, on: true, id }; const x = plan.current[k];
+    if (!x) { dev.current = null; return setPhase('end'); }
+    setI(k); const live = () => dev.current?.id === id && dev.current.on;
+    speakDevice(x.text, { rate: 0.98, pitch: { you: 0.85, her: 1.2, cue: 1 }[x.kind], name: voicePrefs().name }, () => { if (live()) dev.current.t = setTimeout(() => { if (live()) deviceFrom(k + 1); }, x.gap * 1000); });
+  }
+  const stop = () => { off(); setPhase('end'); };
+  const cur = plan.current[i], total = plan.current.length;
+  if (phase === 'play' && cur) {
+    const nxt = plan.current.slice(i + 1).find((x) => x.kind === 'you'), her = mode === 'live' && scene.talk.find((t) => t.you === cur.text)?.her;
+    return (
+      <Screen tone="wine" title={scene.name} side={<span className="pside">{RUNG_NAME[cur.r]}</span>} onBack={() => { off(); setPhase('ready'); }} fill>
+        <div className="splad">{RUNGS.filter((r) => scene.talk.some((t) => t.r === r.id)).map((r) => <i key={r.id} className={r.id === cur.r ? 'on' : ''}>{r.name}</i>)}</div>
+        <div className="pcoach"><span>{paused ? 'Paused' : cur.kind === 'you' ? 'You' : cur.kind === 'her' ? 'She' : 'Coach'}</span><b key={i}>{cur.text}</b><p>{her ? `She may say: ${her}` : nxt ? `Next: ${nxt.text}` : ''}</p></div>
+        <div className="pbarline"><u style={{ width: `${((i + 1) / total) * 100}%` }} /></div>
+        <div className="popts three"><button className="pbtn" onClick={() => jump(-1)}>Back</button><button className="pbtn gold" onClick={toggle}>{paused ? 'Go on' : 'Pause'}</button><button className="pbtn" onClick={() => jump(1)}>Next line</button></div>
+        <button className="pbtn line" onClick={stop}>Stop</button>
+        <p className="psub" style={{ textAlign: 'center' }}>{dev.current ? 'Using the iPhone voice today. Keep the screen on.' : 'Lock your phone. Press the earphone once: pause. Once more: go on.'}</p>
+      </Screen>
+    );
+  }
+  if (phase === 'end') return (
+    <Screen tone="wine" title="How was it?" her={{ who: 'rhea', mood: 'laugh', say: mode === 'live' ? 'You were out there. That is the win.' : 'Good practice. Now do it for real.' }} onBack={() => { off(); setPhase('ready'); }}>
+      {mode === 'live' && <button className="pbtn gold tall" onClick={() => { commit({ spark: { went: [...(state.spark?.went || []), { date: today, place: raw.id }] } }); onLog(); }}>I talked to someone</button>}
+      <button className="pbtn tall" onClick={() => { off(); make(); }}>Play it again</button>
+      <button className="pbtn line" onClick={() => { off(); onBack(); }}>Done</button>
+    </Screen>
+  );
+  return (
+    <Screen tone="wine" title="In my ear" onBack={onBack}>
+      <div className="spsum"><b>{scene.name}: the whole talk</b>{quickLook(scene).map(([a, b]) => <p key={a}><span>{a}</span>{b}</p>)}</div>
+      {phase === 'ready' && <>
+        <div className="pstack">{EAR_MODES.map(([id, l, d]) => <button key={id} className={`spmode ${mode === id ? 'on' : ''}`} aria-pressed={mode === id} onClick={() => { setMode(id); keep({ mode: id }); }}><b>{l}</b><em>{d}</em></button>)}</div>
+        {mode !== 'both' && <div><label>Quiet time between lines</label><div className="seg">{EAR_PACE.map(([id, l]) => <button key={id} className={pace === id ? 'on' : ''} onClick={() => { setPace(id); keep({ pace: id }); }}>{l}</button>)}</div></div>}
+        {hasMine && <><Flip name="Use my own lines" on={own} onClick={() => { setOwn(!own); keep({ own: !own }); }} /><p className="psub">The words are sent to Cloudflare to make the voice, so keep names out of them.</p></>}
+        <button className="pbtn gold tall" onClick={make}>Get it ready</button>
+        <p className="psub">Do this at home once per place. After that it is saved on your phone and works without internet.</p>
+      </>}
+      {phase === 'making' && <div className="spmaking" role="status"><b>Making the voices</b><div className="pbarline"><u style={{ width: `${((step + 1) / Math.max(1, plan.current.length)) * 100}%` }} /></div><p className="psub">{step + 1} of {plan.current.length}. Only the first time.</p><button className="plink" onClick={() => { off(); setPhase('ready'); }}>Cancel</button></div>}
+      {phase === 'go' && <>{note && <p className="spnote">{note} I can use your iPhone's own voice, but then the screen must stay on.</p>}<button className="pbtn gold tall" onClick={begin}>Earphones in. Start</button><p className="psub">She talks longer than the quiet time? Press the earphone once. Press again when you want your next line. One earbud is enough, so you can hear her well.</p></>}
+    </Screen>
   );
 }
 
@@ -1815,7 +2130,7 @@ function GoOut(props) {
   const big = phase === 'froze' ? (ap ? ap.small : 'Ask the next person what time it is.') : phase === 'go' ? script.line : st.line || st.say;
   return (
     <Screen title={script.name} side={<span className="pside">{ap ? `Approach ${APPROACHES.indexOf(ap) + 1}` : `Round ${round + 1} of 4`}</span>} onBack={() => { cancel(); if (ap) onBack(); else setPhase('pick'); }} fill>
-      <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : phase === 'go' || st.line ? 'Your line' : 'Listen'}</span><b key={big}>{big}</b><p>{phase === 'talk' ? '' : 'Earphones out. Phone in your pocket. Go.'}</p>{phase === 'talk' && script.steps.length > 1 && <i className="pdots" aria-label={`Step ${i + 1} of ${script.steps.length}`}>{script.steps.map((_, k) => <u key={k} className={k <= i ? 'on' : ''} />)}</i>}</div>
+      <div className="pcoach"><span>{phase === 'froze' ? 'A smaller one' : phase === 'go' || st.line ? 'Your line' : 'Coach'}</span><b key={big}>{big}</b><p>{phase === 'talk' ? '' : 'Earphones out. Phone in your pocket. Go.'}</p>{phase === 'talk' && script.steps.length > 1 && <i className="pdots" aria-label={`Step ${i + 1} of ${script.steps.length}`}>{script.steps.map((_, k) => <u key={k} className={k <= i ? 'on' : ''} />)}</i>}</div>
       <div className="popts three"><button className="pbtn" onClick={() => { setPhase('talk'); play(script.steps, i); }}>Repeat</button><button className="pbtn" onClick={pause}>{paused ? 'Continue' : 'Pause'}</button><button className="pbtn blue" onClick={() => jump(1)}>Next</button></div>
       <div className="pstack">
         <button className="pbtn gold tall" onClick={() => { if (ap) { cancel(); return onDid(); } play([{ say: oneOf(COACH_BACK.did), wait: 0 }], 0, ''); setPhase('log'); }}>I did it</button>
@@ -2105,12 +2420,12 @@ function VoiceSettings({ commit }) {
 }
 
 // One voice for each woman.
-function HerVoices() {
+function HerVoices({ commit }) {
   const [v, setV] = useState(() => Object.fromEntries(COACHES.map((c) => [c.who, herVoice(c.who)])));
   const [list, setList] = useState([]);
   useEffect(() => { fetch('/api/tts', { headers: { 'x-coach-key': localStorage.getItem('coachKey') || '' } }).then((r) => r.json()).then((d) => setList((d.voices || []).filter((x) => /female/.test(x[1])))).catch(() => {}); }, []);
   const hello = { tara: 'You planned it. Now open it.', maya: 'Stop thinking. She does not bite.', zoya: 'I believe in you. Just say hi.', rhea: 'Ten done! Do not stop now!' };
-  const pick = (who, id) => { const n = { ...v, [who]: id }; setV(n); try { localStorage.setItem('herVoices', JSON.stringify(n)); } catch {} speakHer({ who, say: hello[who] }, true); };
+  const pick = (who, id) => { const n = { ...v, [who]: id }; setV(n); try { localStorage.setItem('herVoices', JSON.stringify(n)); } catch {} commit({ settings: { herVoices: n } }); speakHer({ who, say: hello[who] }, true); };
   return (
     <div className="card"><h2 className="h2">Their voices</h2><p className="hint" style={{ marginTop: 4 }}>Pick one and she says a line. Only her ready-made words go to Cloudflare, nothing about you.</p>
       {COACHES.map((c) => <div key={c.who} className="hvoice"><label htmlFor={`v-${c.who}`}>{c.name}</label><select id={`v-${c.who}`} value={v[c.who]} onChange={(e) => pick(c.who, e.target.value)}>{list.length ? list.map(([id, name]) => <option key={id} value={id}>{name.replace(' · female', '')}</option>) : <option value={v[c.who]}>{v[c.who].split(':')[1]}</option>}</select><button className="btn ghost" onClick={() => speakHer({ who: c.who, say: hello[c.who] }, true)}>Hear</button></div>)}
@@ -2124,7 +2439,44 @@ function b64ToBytes(b64) {
   const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
+async function turnOnPush(api, info) {
+  if (!info?.ready) throw new Error('Not set up on the server yet: add the VAPID keys in Vercel (see the setup guide).');
+  const p = await Notification.requestPermission();
+  if (p !== 'granted') throw new Error('Notifications were not allowed. Turn them on in iPhone Settings → Notifications → Coach.');
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
+  return api('/api/push', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+}
+const canPush = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// Every time the app opens: if you allowed notifications but this phone is no longer connected, connect it again. No test message.
+async function keepPush(api) {
+  if (!canPush() || Notification.permission !== 'granted') return;
+  try {
+    const info = await api('/api/push');
+    if (!info.ready) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
+    await api('/api/push', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON(), quiet: true }) });
+  } catch {}
+}
+// Now page: only shows when reminders cannot reach you.
+const lateCheck = (info) => info?.last > 0 && Date.now() - info.last > 20 * 60000;
+function PushFix({ api, setToast }) {
+  const [info, setInfo] = useState(null);
+  const [gone, setGone] = useState(false);
+  useEffect(() => { if (canPush()) api('/api/push').then(setInfo).catch(() => {}); }, [api]);
+  if (!info?.ready || gone) return null;
+  const off = Notification.permission !== 'granted' || !info.devices, late = !off && lateCheck(info);
+  if (!off && !late) return null;
+  return (
+    <div className="pushfix"><span><b>{off ? 'Task reminders are off' : 'Task reminders have stopped'}</b>{late && <em>The 5-minute check last ran {agoOf(info.last)}. See You → Settings → Notifications.</em>}</span>
+      {off && <button onClick={() => turnOnPush(api, info).then(() => { setGone(true); setToast('Reminders are on.'); }).catch((e) => setToast(e.message))}>Turn on</button>}</div>
+  );
+}
+const agoOf = (at) => { const m = Math.max(0, Math.round((Date.now() - at) / 60000)); return m < 1 ? 'just now' : m < 90 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; };
 function PushCard({ api }) {
+  const [all, setAll] = useState(false);
   const [info, setInfo] = useState(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -2134,13 +2486,7 @@ function PushCard({ api }) {
   async function enable() {
     setBusy(true); setMsg('');
     try {
-      if (!info?.ready) throw new Error('Not set up on the server yet: add the VAPID keys in Vercel (see the setup guide).');
-      const p = await Notification.requestPermission();
-      if (p !== 'granted') throw new Error('Notifications were not allowed. Turn them on in iPhone Settings → Notifications → Coach.');
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.publicKey) });
-      const r = await api('/api/push', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+      const r = await turnOnPush(api, info);
       setInfo({ ...info, devices: r.devices });
       setMsg('On ✓ You should get a test notification now.');
     } catch (e) { setMsg(e.message); }
@@ -2165,6 +2511,11 @@ function PushCard({ api }) {
         </div>
       )}
       {msg && <p className="hint">{msg}</p>}
+      {info?.ready && <div className="vcheck">
+        <p className="vnow" style={{ marginTop: 14 }}>{!info.last ? <><b>No check yet.</b> It should run every 5 minutes. Look again in a while.</> : lateCheck(info) ? <><b>The check has stopped.</b> Last one was {agoOf(info.last)}. Open Supabase, then Integrations → Cron, and see if “coach-tick” is there and running.</> : <><b>Working.</b> Last check {agoOf(info.last)}.</>}</p>
+        {[...(info.log || [])].reverse().slice(0, all ? 40 : 6).map((e) => <div key={e.at + e.id} className={`vrow ${e.ok ? 'ok' : ''}`}><b>{nice(e.hm)}</b><span>{e.ok ? 'Sent' : 'Not sent'}<em>{e.title}{e.why ? `. ${e.why}.` : ''}</em></span></div>)}
+        {info.log?.length > 6 && <button className="link" onClick={() => setAll(!all)}>{all ? 'Less' : 'More'}</button>}
+      </div>}
     </div>
   );
 }
@@ -2207,7 +2558,7 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
   const [ai, setAi] = useState(false);
   const saved = state.profile.style === 'mix' ? 'mix' : styleKey(state.profile.style);
   const todays = styleKey(state.profile.style, clock().date);
-  const pickStyle = (id) => { commit({ profile: { style: id } }); const k = styleKey(id, clock().date); speak(`${styleLine(k, 'open', { t: 'one small task' })} ${styleLine(k, 'push')}`); };
+  const pickStyle = (id) => { commit({ profile: { style: id } }); const k = styleKey(id, clock().date); speak(`${styleLine(k, 'open', { t: 'one small task' })} ${styleLine(k, 'push')}`, herVoice(hostOf(k).who)); };
   const base = typeof window !== 'undefined' ? window.location.origin : '';
   const urls = [
     ['Start (picks one task, starts 10 min)', `/api/start?k=${keyVal}`],
@@ -2228,19 +2579,19 @@ function Settings({ state, commit, keyVal, voice, toggleVoice, onClose, api }) {
 
         <div className="card">
           <h2 className="h2">Coach style</h2>
-          <p className="hint" style={{ marginTop: 4 }}>Every line you hear is spoken this way: tasks, Start, done, dares and mornings. Tap one to hear it.</p>
+          <p className="hint" style={{ marginTop: 4 }}>Your four coaches play these parts. The style is how she talks, for tasks, Start, done and mornings. Tap one to hear her.</p>
           <button className={`choice ${saved === 'mix' ? 'on' : ''}`} onClick={() => pickStyle('mix')}>
-            <b>🎲 Surprise me: a new coach every day</b><span className="hint">Today it would be {STYLES[styleKey('mix', clock().date)].name}.</span>
+            <b>🎲 Surprise me: a new coach every day</b><span className="hint">Today: {hostOf(styleKey('mix', clock().date)).name} as {STYLES[styleKey('mix', clock().date)].name}.</span>
           </button>
           {STYLE_KEYS.map((id) => (
             <button key={id} className={`choice ${saved === id ? 'on' : ''}`} onClick={() => pickStyle(id)}>
-              <b>{STYLES[id].name}{saved === 'mix' && todays === id ? ' · today' : ''}</b><span className="hint">{STYLES[id].desc}</span>
+              <b>{hostOf(id).name}: {STYLES[id].name}{saved === 'mix' && todays === id ? ' · today' : ''}</b><span className="hint">{STYLES[id].desc}</span>
             </button>
           ))}
         </div>
 
         <VoiceSettings commit={commit} />
-        <HerVoices />
+        <HerVoices commit={commit} />
 
         <div className="card">
           <div className="toggle">

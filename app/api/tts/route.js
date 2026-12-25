@@ -18,9 +18,11 @@ export async function POST(req) {
   let saved = {}, state = null;
   try { state = await loadState(); saved = state.settings || {}; } catch {}
   // Over today's free allowance (or Cloudflare just failed): say so, the app then uses the phone's voice.
-  if (state && voiceMode(state, APP_CHARS) === 'device') return Response.json({ error: 'Natural voice paused for now, using the phone voice' }, { status: 429 });
+  // Spark can use the simple voice then: it costs almost nothing.
+  const over = state && voiceMode(state, APP_CHARS) === 'device', t = state?.tts || {}, light = over && b.light && !(t.downUntil && Date.now() < t.downUntil);
+  if (over && !light) return Response.json({ error: 'Natural voice paused for now, using the phone voice' }, { status: 429 });
   // Shortcuts send only the text: use the voice picked in the app (saved in settings).
-  const voice = resolveVoice(state, b.voice || saved.cloudVoice);
+  const voice = light ? 'melo:en' : resolveVoice(state, b.voice || saved.cloudVoice);
   const spoken = redact(text, state?.profile);
   const out = await synthesize(spoken, voice);
   try {
@@ -29,5 +31,5 @@ export async function POST(req) {
     await saveTts(fresh.tts);
   } catch {}
   if (out.error) return Response.json({ error: out.error }, { status: out.status });
-  return new Response(out.data, { headers: { 'Content-Type': out.type, 'Cache-Control': 'private, max-age=86400' } });
+  return new Response(out.data, { headers: { 'Content-Type': out.type, ...(light ? { 'x-light': '1' } : {}), 'Cache-Control': 'private, max-age=86400' } });
 }

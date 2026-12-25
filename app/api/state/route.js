@@ -30,6 +30,13 @@ export async function PUT(req) {
   if (patch.audit) state.audit = { ...state.audit, ...patch.audit };
   if (Array.isArray(patch.chatLog)) state.chatLog = patch.chatLog;
   if (patch.approach && Array.isArray(patch.approach.log)) state.approach = { at: Math.min(30, Math.max(0, Number(patch.approach.at) || 0)), log: patch.approach.log, ...(patch.approach.carry ? { carry: String(patch.approach.carry).slice(0, 160) } : {}) };
+  if (patch.spark) { // each part merges on its own, so two quick taps never lose a line
+    const s = { ...(state.spark || {}) }, p = patch.spark;
+    for (const k of ['known', 'mine', 'drills']) if (p[k]) s[k] = { ...(s[k] || {}), ...p[k] };
+    if (Array.isArray(p.went)) s.went = p.went.slice(-200);
+    if (typeof p.place === 'string') s.place = p.place;
+    state.spark = s;
+  }
   if ('out' in patch) state.out = patch.out;
   if (Array.isArray(patch.favs)) state.favs = patch.favs;
   if ('mystery' in patch) state.mystery = patch.mystery;
